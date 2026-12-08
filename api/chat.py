@@ -1,6 +1,5 @@
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
-from typing import Optional
 from agents.conversation import (
     handle_followup,
     get_session_history,
@@ -8,21 +7,14 @@ from agents.conversation import (
 )
 
 from auth.security import get_current_user_id
-from database.models import ConversationSession, SessionLocal
+from database import repo
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
 def require_own_session(session_id: str, user_id: str):
     """404 unless the conversation exists AND belongs to this user."""
-    db = SessionLocal()
-    try:
-        found = db.query(ConversationSession.id).filter(
-            ConversationSession.id == session_id,
-            ConversationSession.user_id == user_id).first()
-    finally:
-        db.close()
-    if not found:
+    if not repo.get_session(session_id, user_id):
         raise HTTPException(status_code=404, detail="Session not found")
 
 class FollowupRequest(BaseModel):
@@ -63,17 +55,5 @@ def list_sessions(user_id: str = Depends(get_current_user_id)):
 def mark_resolved(session_id: str, user_id: str = Depends(get_current_user_id)):
     """Mark a conversation as resolved"""
     require_own_session(session_id, user_id)
-    from database.models import ConversationSession, SessionLocal
-    from datetime import datetime
-    db = SessionLocal()
-    try:
-        session = db.query(ConversationSession)\
-                    .filter(ConversationSession.id == session_id).first()
-        if not session:
-            raise HTTPException(status_code=404, detail="Session not found")
-        session.is_resolved = True
-        session.updated_at = datetime.utcnow()
-        db.commit()
-        return {"message": "Session marked as resolved", "session_id": session_id}
-    finally:
-        db.close()
+    repo.update_session(session_id, is_resolved=True)
+    return {"message": "Session marked as resolved", "session_id": session_id}

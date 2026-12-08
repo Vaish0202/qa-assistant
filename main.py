@@ -16,8 +16,7 @@ from api.chat import router as chat_router
 from api.projects import router as projects_router
 from auth.routes import router as auth_router
 from auth.security import analyze_limiter, get_current_user_id
-from database.models import AnalysisHistory, JiraTicket, SessionLocal, init_db
-
+from database import repo
 # ------------------------------------------------------------------ settings
 # DEMO_MODE=true: Jira tickets are drafted and approved in the UI but NOT
 # created in Jira (safe for a public demo).
@@ -46,14 +45,15 @@ app.include_router(projects_router)
 app.include_router(chat_router)
 
 
-def utc_iso(dt):
-    """Database times are UTC; the trailing Z lets the browser convert to local time."""
-    return dt.isoformat() + "Z" if dt else None
+
+
+
+
 
 
 @app.on_event("startup")
 def startup():
-    init_db()
+    repo.setup()
     # Load the XGBoost model at startup so the first request isn't slow.
     try:
         from ml_classifier.predict import get_model
@@ -132,25 +132,20 @@ def analyze(request: AnalyzeRequest, user_id: str = Depends(get_current_user_id)
         )
 
         # Save to analysis history
-        db = SessionLocal()
-        try:
-            db.add(AnalysisHistory(
-                user_id=user_id,
-                project_id=request.project_id,
-                session_id=session_id,
-                testcase_logs=request.testcase_logs,
-                testcase_description=request.testcase_description,
-                testcase_code=request.testcase_code,
-                classification=result.get('classification'),
-                classification_confidence=result.get('classification_confidence'),
-                analysis_type=result.get('analysis_type'),
-                framework=result.get('framework'),
-                final_output=final,
-                channel_alert=result.get('channel_alert')
-            ))
-            db.commit()
-        finally:
-            db.close()
+        repo.save_analysis({
+            "user_id": user_id,
+            "project_id": request.project_id,
+            "session_id": session_id,
+            "testcase_logs": request.testcase_logs,
+            "testcase_description": request.testcase_description,
+            "testcase_code": request.testcase_code,
+            "classification": result.get('classification'),
+            "classification_confidence": result.get('classification_confidence'),
+            "analysis_type": result.get('analysis_type'),
+            "framework": result.get('framework'),
+            "final_output": final,
+            "channel_alert": result.get('channel_alert')
+        })
 
         return {
             "status": "success",
@@ -173,58 +168,45 @@ def analyze(request: AnalyzeRequest, user_id: str = Depends(get_current_user_id)
 # ------------------------------------------------------------ history / view
 @app.get("/api/history")
 def get_history(user_id: str = Depends(get_current_user_id)):
-    db = SessionLocal()
-    try:
-        records = db.query(AnalysisHistory)\
-                    .filter(AnalysisHistory.user_id == user_id)\
-                    .order_by(AnalysisHistory.created_at.desc())\
-                    .limit(20).all()
-        return {
-            "user_id": user_id,
-            "total": len(records),
-            "analyses": [
-                {
-                    "id": r.id,
-                    "session_id": r.session_id,
-                    "classification": r.classification,
-                    "analysis_type": r.analysis_type,
-                    "framework": r.framework,
-                    "severity": (r.final_output or {}).get("severity"),
-                    "project_id": r.project_id,
-                    "created_at": utc_iso(r.created_at),
-                    "alert": r.channel_alert
-                }
-                for r in records
-            ]
-        }
-    finally:
-        db.close()
+    records = repo.list_analyses(user_id, limit=20)
+    return {
+        "user_id": user_id,
+        "total": len(records),
+        "analyses": [
+            {
+                "id": r["id"],
+                "session_id": r["session_id"],
+                "classification": r["classification"],
+                "analysis_type": r["analysis_type"],
+                "framework": r["framework"],
+                "severity": (r["final_output"] or {}).get("severity"),
+                "project_id": r["project_id"],
+                "created_at": r["created_at"],
+                "alert": r["channel_alert"]
+            }
+            for r in records
+        ]
+    }
 
 
 @app.get("/api/analysis/{session_id}")
 def get_analysis(session_id: str, user_id: str = Depends(get_current_user_id)):
     """One saved analysis, in the same shape as /api/analyze returns."""
-    db = SessionLocal()
-    try:
-        r = db.query(AnalysisHistory).filter(AnalysisHistory.session_id == session_id,
-                                             AnalysisHistory.user_id == user_id).first()
-        if not r:
-            raise HTTPException(status_code=404, detail="Analysis not found")
-        return {
-            "status": "success",
-            "session_id": r.session_id,
-            "classification": r.classification,
-            "classification_confidence": r.classification_confidence,
-            "analysis_type": r.analysis_type,
-            "framework": r.framework,
-            "payload": r.final_output or {},
-            "testcase_logs": r.testcase_logs,
-            "created_at": utc_iso(r.created_at),
-            "processing_time_seconds": None,
-        }
-    finally:
-        db.close()
-
+    r = repo.get_analysis_by_session(session_id, user_id)
+    if not r:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    return {
+        "status": "success",
+        "session_id": r["session_id"],
+        "classification": r["classification"],
+        "classification_confidence": r["classification_confidence"],
+        "analysis_type": r["analysis_type"],
+        "framework": r["framework"],
+        "payload": r["final_output"] or {},
+        "testcase_logs": r["testcase_logs"],
+        "created_at": r["created_at"],
+        "processing_time_seconds": None,
+    }
 
 # ---------------------------------------------------------------------- jira
 class JiraCreateRequest(BaseModel):
@@ -255,33 +237,22 @@ def create_jira_manual(request: JiraCreateRequest,
         result = create_jira_ticket(request.dict())
 
     if result.get("success"):                 # remember it for the My Tickets page
-        db = SessionLocal()
-        try:
-            db.add(JiraTicket(user_id=user_id, ticket_key=result.get("ticket_key"),
-                              ticket_url=result.get("ticket_url") or "",
-                              summary=(request.summary or "")[:200],
-                              priority=request.priority, is_demo=DEMO_MODE))
-            db.commit()
-        finally:
-            db.close()
+        repo.save_ticket(user_id=user_id, ticket_key=result.get("ticket_key"),
+                         ticket_url=result.get("ticket_url") or "",
+                         summary=(request.summary or "")[:200],
+                         priority=request.priority, is_demo=DEMO_MODE)
     return result
 
 
 @app.get("/api/tickets")
 def list_tickets(user_id: str = Depends(get_current_user_id)):
     """Tickets this user approved in the app, newest first."""
-    db = SessionLocal()
-    try:
-        rows = db.query(JiraTicket).filter(JiraTicket.user_id == user_id)\
-                 .order_by(JiraTicket.created_at.desc()).limit(50).all()
-        return {"tickets": [
-            {"key": t.ticket_key, "url": t.ticket_url, "summary": t.summary,
-             "priority": t.priority,
-             "status": "Demo (not sent)" if t.is_demo else "Created in Jira",
-             "created": t.created_at.strftime("%d %b %Y")}
-            for t in rows]}
-    finally:
-        db.close()
+    return {"tickets": [
+        {"key": t["ticket_key"], "url": t["ticket_url"], "summary": t["summary"],
+         "priority": t["priority"],
+         "status": "Demo (not sent)" if t["is_demo"] else "Created in Jira",
+         "created": datetime.fromisoformat(t["created_at"].rstrip("Z")).strftime("%d %b %Y")}
+        for t in repo.list_tickets(user_id, limit=50)]}
 
 
 if __name__ == "__main__":

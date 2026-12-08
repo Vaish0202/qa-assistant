@@ -12,7 +12,7 @@ def classifier_node(state: AgentState) -> AgentState:
     print("--- CLASSIFIER AGENT RUNNING (ML + LLM Hybrid) ---")
 
     # Step 1: Get project context if available
-    project_data = get_project_context(state.get('project_id'))
+    project_data = get_project_context(state.get('project_id'), state.get('user_id'))
     state['project_context'] = project_data['context_string']
 
     if project_data['project']:
