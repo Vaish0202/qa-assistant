@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 20
     env:
       LANGSMITH_TRACING: "false"
-      LLM_PROVIDER: ollama          # never called in these steps
+      LLM_PROVIDER: groq          # never called in these steps
     steps:
       - uses: actions/checkout@v4
 

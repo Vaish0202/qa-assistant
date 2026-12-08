@@ -12,7 +12,7 @@ A rule-based check (grounding.py) also flags specific facts - exception
 names, status codes, quoted names, file paths - that appear in the output's
 claims but nowhere in the input.
 
-Judge model: set JUDGE_PROVIDER (ollama | groq) and JUDGE_MODEL in .env.
+Judge model: set JUDGE_PROVIDER (groq) and JUDGE_MODEL in .env.
 Use a different, preferably larger, model than the generator; a model
 grading its own output tends to be too kind.
 
@@ -72,19 +72,12 @@ Return ONLY this JSON, nothing else:
 
 
 def get_judge():
-    provider = os.getenv("JUDGE_PROVIDER", "ollama").lower()
-    if provider == "groq":
-        from langchain_groq import ChatGroq
-        model = os.getenv("JUDGE_MODEL")
-        if not model:
-            raise SystemExit("Set JUDGE_MODEL in .env (run scripts/list_groq_models.py).")
-        return f"groq:{model}", ChatGroq(model=model, temperature=0,
-                                          api_key=os.getenv("GROQ_API_KEY"))
-    from langchain_ollama import ChatOllama
-    model = os.getenv("JUDGE_MODEL") or os.getenv("OLLAMA_MODEL", "llama3.2")
-    return f"ollama:{model}", ChatOllama(model=model, temperature=0,
-                                         base_url=os.getenv("OLLAMA_BASE_URL",
-                                                            "http://localhost:11434"))
+    model = os.getenv("JUDGE_MODEL")
+    if not model:
+        raise SystemExit("Set JUDGE_MODEL in .env (run scripts/list_groq_models.py).")
+    from langchain_groq import ChatGroq
+    return f"groq:{model}", ChatGroq(model=model, temperature=0,
+                                      api_key=os.getenv("GROQ_API_KEY"), max_retries=3)
 
 
 def parse_judgment(text):
