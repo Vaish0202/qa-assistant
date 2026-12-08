@@ -5,7 +5,10 @@ export default function Settings() {
   const [jiraEmail, setJiraEmail] = useState('')
   const [jiraKey, setJiraKey] = useState('QA')
   const [saved, setSaved] = useState(false)
-
+  const [model, setModel] = useState('')
+  useEffect(() => {
+    healthCheck().then(res => setModel(res.data.model)).catch(() => setModel(''))
+  }, [])
   const handleSave = () => {
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
@@ -72,15 +75,18 @@ export default function Settings() {
         </div>
 
         {/* AI Model */}
+                {/* AI Model */}
         <div className="bg-[#13131f] border border-[#2a2a3d] rounded-2xl p-6">
           <h2 className="text-white font-semibold mb-1">AI Model</h2>
-          <p className="text-[#6b7280] text-xs mb-4">Currently using local Ollama</p>
+          <p className="text-[#6b7280] text-xs mb-4">Hosted LLM via Groq API · classification by XGBoost</p>
           <div className="flex items-center justify-between bg-[#1e1e30] rounded-xl p-4">
             <div>
-              <p className="text-white text-sm font-medium">Llama 3.2 (3B)</p>
-              <p className="text-[#6b7280] text-xs">Local CPU • Ollama</p>
+              <p className="text-white text-sm font-medium">{model || 'Unavailable'}</p>
+              <p className="text-[#6b7280] text-xs">Groq · temperature 0</p>
             </div>
-            <span className="text-xs bg-green-900 text-green-400 px-2 py-1 rounded-full">Active</span>
+            <span className={`text-xs px-2 py-1 rounded-full ${model ? 'bg-green-900 text-green-400' : 'bg-gray-800 text-gray-400'}`}>
+              {model ? 'Active' : 'Offline'}
+            </span>
           </div>
         </div>
 
