@@ -1,7 +1,7 @@
 # Core AI/ML
 langgraph
 langchain
-langchain-ollama
+# langchain-ollama
 langchain-community
 langchain-groq
 xgboost
