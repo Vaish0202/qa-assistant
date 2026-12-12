@@ -27,6 +27,7 @@ boto3
 matplotlib
 
 pytest
+moto[dynamodb]
 scipy
 bcrypt
 PyJWT
