@@ -1,0 +1,73 @@
+# Dataset v2, step 1: check that every candidate project installs and that
+# its tests pass on clean code (Actions tab -> "Check dataset projects").
+# Runs third-party code, so: read-only token, no secrets, nothing deployed.
+name: Check dataset projects
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      projects: ${{ steps.list.outputs.projects }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "projects=$(python3 evaluation/dataset_creation/paired_injection/check_project.py --list)" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.list.outputs.projects) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false     # third-party code must not see a git token
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check ${{ matrix.project }}
+        run: |
+          python evaluation/dataset_creation/paired_injection/check_project.py \
+            --project "${{ matrix.project }}" --base "$RUNNER_TEMP/ds"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-${{ matrix.project }}
+          path: ${{ runner.temp }}/ds/out/*.json
+          if-no-files-found: warn
+
+  summary:
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: check-*
+          merge-multiple: true
+          path: reports
+      - name: Summary table
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, json
+          print("| project | group | usable | tests | pass on clean code | fail on clean code | time (s) | note |")
+          print("|---|---|---|---|---|---|---|---|")
+          for path in sorted(glob.glob("reports/*.json")):
+              r = json.load(open(path))
+              note = (r.get("error") or "").splitlines()[0][:80] if r.get("error") else ""
+              print(f"| {r['name']} | {r['group']} | {'yes' if r['ok'] else 'NO'} | {r.get('n_tests', '-')} | "
+                    f"{r.get('n_passed', '-')} | {r.get('n_failed', '-')} | {r.get('seconds', '-')} | {note} |")
+          EOF
+          cat "$GITHUB_STEP_SUMMARY"
