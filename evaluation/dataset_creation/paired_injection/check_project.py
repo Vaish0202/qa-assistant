@@ -58,17 +58,24 @@ def clone(repo, work):
 
 
 # --------------------------------------------------------- result parsers
+# --------------------------------------------------------- result parsers
+# Each parser returns {test_id: (status, message)}; status is
+# "passed" | "failed" | "skipped" and message is the failure text ("" if none).
 def parse_pytest_junit(path):
-    """{test_id: 'passed'|'failed'|'skipped'} from pytest --junitxml."""
     out = {}
     for tc in ET.parse(path).getroot().iter("testcase"):
         tid = f"{tc.get('classname', '')}::{tc.get('name', '')}"
-        if tc.find("failure") is not None or tc.find("error") is not None:
-            out[tid] = "failed"
+        bad = tc.find("failure")
+        if bad is None:
+            bad = tc.find("error")
+        if bad is not None:
+            msg = (bad.get("message") or "")
+            text = (bad.text or "")
+            out[tid] = ("failed", (msg + "\n" + text).strip())
         elif tc.find("skipped") is not None:
-            out[tid] = "skipped"
+            out[tid] = ("skipped", "")
         else:
-            out[tid] = "passed"
+            out[tid] = ("passed", "")
     return out
 
 
@@ -80,10 +87,11 @@ def parse_jest_json(path):
         fname = os.path.basename(file_result.get("name", ""))
         for a in file_result.get("assertionResults", []):
             status = a.get("status")
+            st = "passed" if status == "passed" else "failed" if status == "failed" else "skipped"
             out[f"{fname}::{a.get('fullName', a.get('title', ''))}"] = (
-                "passed" if status == "passed" else "failed" if status == "failed" else "skipped")
+                st, "\n".join(a.get("failureMessages") or []).strip())
         if not file_result.get("assertionResults") and file_result.get("status") == "failed":
-            out[f"{fname}::<file failed to run>"] = "failed"
+            out[f"{fname}::<file failed to run>"] = ("failed", (file_result.get("message") or "").strip())
     return out
 
 
@@ -98,10 +106,13 @@ def parse_playwright_json(path):
         for spec in suite.get("specs", []):
             for t in spec.get("tests", []):
                 results = t.get("results", [])
-                status = results[-1].get("status") if results else "skipped"
+                last = results[-1] if results else {}
+                status = last.get("status", "skipped")
+                st = "passed" if status == "passed" else "skipped" if status == "skipped" else "failed"
+                errs = [e.get("message", "") for e in (last.get("errors") or [])] or \
+                       [(last.get("error") or {}).get("message", "")]
                 key = f"{spec.get('file', '')}::{here} > {spec.get('title', '')}"
-                out[key] = ("passed" if status == "passed" else
-                            "skipped" if status == "skipped" else "failed")
+                out[key] = (st, "\n".join(e for e in errs if e).strip())
         for child in suite.get("suites", []):
             walk(child, here)
 
@@ -149,8 +160,8 @@ def check(project, base):
         report["stage"] = "tests"
         results_path = os.path.join(base, "work", f"{project['name']}-results")
         statuses, code, out, secs = run_tests(project, work, results_path)
-        passed = sorted(t for t, s in statuses.items() if s == "passed")
-        failed = sorted(t for t, s in statuses.items() if s == "failed")
+        passed = sorted(t for t, (st, _) in statuses.items() if st == "passed")
+        failed = sorted(t for t, (st, _) in statuses.items() if st == "failed")
         report.update({"seconds": secs, "exit_code": code, "n_tests": len(statuses),
                        "n_passed": len(passed), "n_failed": len(failed),
                        "n_skipped": len(statuses) - len(passed) - len(failed),

@@ -125,7 +125,7 @@
         "sed -i 's#https://demo.playwright.dev/todomvc#http://localhost:7002/#g' ui-tests/tests/fixtures.ts",
         "cd ui-tests && npm install --no-audit --no-fund && npx playwright install --with-deps chromium"
       ],
-      "test": "cd todomvc/examples/react && npm run build >/dev/null 2>&1 && (npx --yes http-server dist -p 7002 -s -c-1 &) && sleep 3 && cd ../../../ui-tests && PLAYWRIGHT_JSON_OUTPUT_NAME={results} npx playwright test --project=chromium --retries=0 --workers=2 --reporter=json",
+      "test": "cd todomvc/examples/react && npm run build >/dev/null 2>&1 && (npx --yes http-server dist -p 7002 -s -c-1 >/dev/null 2>&1 &) && sleep 3 && cd ../../../ui-tests && PLAYWRIGHT_JSON_OUTPUT_NAME={results} npx playwright test --project=chromium --retries=0 --workers=2 --reporter=json",
       "results": "playwright-json",
       "app_globs": ["todomvc/examples/react/src/**/*.jsx", "todomvc/examples/react/src/**/*.js"],
       "test_globs": ["ui-tests/tests/**/*.spec.ts", "ui-tests/tests/fixtures.ts"]

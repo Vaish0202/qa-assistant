@@ -1,0 +1,85 @@
+# Dataset v2, step 2: paired fault injection on the projects in projects.json
+# (Actions tab -> "Generate dataset v2" -> Run workflow).
+# Each project runs on its own machine; the merged file is the artifact
+# "dataset-v2-injected". Runs third-party code: read-only token, no secrets.
+name: Generate dataset v2
+
+on:
+  workflow_dispatch:
+    inputs:
+      per_class:
+        description: "Cases per label per project (bug / failed_testcase)"
+        default: "25"
+      max_minutes:
+        description: "Time budget per project (minutes)"
+        default: "35"
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      projects: ${{ steps.list.outputs.projects }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "projects=$(python3 evaluation/dataset_creation/paired_injection/check_project.py --list)" >> "$GITHUB_OUTPUT"
+
+  generate:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.list.outputs.projects) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false     # third-party code must not see a git token
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Generate ${{ matrix.project }}
+        env:
+          PER_CLASS: ${{ inputs.per_class }}
+          MAX_MINUTES: ${{ inputs.max_minutes }}
+        run: |
+          python evaluation/dataset_creation/paired_injection/generate.py \
+            --project "${{ matrix.project }}" --per-class "$PER_CLASS" \
+            --max-minutes "$MAX_MINUTES" --base "$RUNNER_TEMP/ds"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gen-${{ matrix.project }}
+          path: |
+            ${{ runner.temp }}/ds/out/*.jsonl
+            ${{ runner.temp }}/ds/out/*.stats.json
+          if-no-files-found: warn
+
+  merge:
+    needs: generate
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gen-*
+          merge-multiple: true
+          path: parts
+      - name: Merge + summary
+        run: |
+          python3 evaluation/dataset_creation/paired_injection/merge.py parts v2_injected.jsonl >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dataset-v2-injected
+          path: |
+            v2_injected.jsonl
+            parts/*.stats.json
