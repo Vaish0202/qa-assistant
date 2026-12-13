@@ -1,0 +1,16 @@
+fastapi
+uvicorn
+pydantic
+python-dotenv
+requests
+langgraph
+langchain-core
+langchain-groq
+langsmith
+xgboost-cpu
+scikit-learn
+numpy
+boto3
+bcrypt
+PyJWT
+sqlalchemy
