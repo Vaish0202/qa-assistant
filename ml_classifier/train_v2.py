@@ -282,6 +282,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()git add ml_classifier/train_v2.py evaluation/results/stage1_retrain.json
-git commit -m "feat: stage-1 retrain script (grouped CV, old vs new vs TF-IDF, McNemar, hybrid table) + results"
-git push -u origin feat/stage1-retrain
+    main()
