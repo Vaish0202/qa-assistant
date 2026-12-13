@@ -1,0 +1,252 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  QA Assistant - FastAPI + LangGraph backend on AWS Lambda (container image,
+  Lambda Web Adapter, Function URL), DynamoDB tables, React frontend on
+  S3 + CloudFront. Deploy: GitHub Actions "Deploy to AWS". Remove: "Teardown AWS".
+
+Parameters:
+  GroqApiKey:
+    Type: String
+    NoEcho: true
+  JwtSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+  LangsmithApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+  GroqModel:
+    Type: String
+    Default: openai/gpt-oss-20b
+  DeployFrontend:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "true"
+    Description: "false = backend only (e.g. if CloudFront is not allowed yet on a new account)"
+  ExtraAllowedOrigins:
+    Type: String
+    Default: ""
+    Description: "Extra websites allowed to call the API, comma separated (e.g. http://localhost:5173)"
+
+Conditions:
+  WithFrontend: !Equals [!Ref DeployFrontend, "true"]
+  WithLangsmith: !Not [!Equals [!Ref LangsmithApiKey, ""]]
+
+Resources:
+  # ------------------------------------------------------------ DynamoDB
+  # Same design as database/dynamo_repo.py TABLES (13 RCU / 13 WCU in total,
+  # inside the always-free 25 / 25). Deleted together with the stack.
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${AWS::StackName}-users"
+      KeySchema:
+        - { AttributeName: username, KeyType: HASH }
+      AttributeDefinitions:
+        - { AttributeName: username, AttributeType: S }
+      ProvisionedThroughput: { ReadCapacityUnits: 2, WriteCapacityUnits: 2 }
+
+  ProjectsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${AWS::StackName}-projects"
+      KeySchema:
+        - { AttributeName: user_id, KeyType: HASH }
+        - { AttributeName: id, KeyType: RANGE }
+      AttributeDefinitions:
+        - { AttributeName: user_id, AttributeType: S }
+        - { AttributeName: id, AttributeType: S }
+      ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 }
+
+  SessionsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${AWS::StackName}-sessions"
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+        - { AttributeName: user_id, AttributeType: S }
+        - { AttributeName: created_at, AttributeType: S }
+      GlobalSecondaryIndexes:
+        - IndexName: by_user
+          KeySchema:
+            - { AttributeName: user_id, KeyType: HASH }
+            - { AttributeName: created_at, KeyType: RANGE }
+          Projection: { ProjectionType: KEYS_ONLY }
+          ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 }
+      ProvisionedThroughput: { ReadCapacityUnits: 4, WriteCapacityUnits: 4 }
+
+  AnalysesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${AWS::StackName}-analyses"
+      KeySchema:
+        - { AttributeName: user_id, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      AttributeDefinitions:
+        - { AttributeName: user_id, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+        - { AttributeName: session_id, AttributeType: S }
+      GlobalSecondaryIndexes:
+        - IndexName: by_session
+          KeySchema:
+            - { AttributeName: session_id, KeyType: HASH }
+          Projection: { ProjectionType: KEYS_ONLY }
+          ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 }
+      ProvisionedThroughput: { ReadCapacityUnits: 4, WriteCapacityUnits: 4 }
+
+  TicketsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${AWS::StackName}-tickets"
+      KeySchema:
+        - { AttributeName: user_id, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      AttributeDefinitions:
+        - { AttributeName: user_id, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 }
+
+  # -------------------------------------------------------------- backend
+  # Created by the stack (not by Lambda) so it is deleted on teardown.
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-api"
+      RetentionInDays: 7
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ApiLogGroup
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-api"
+      PackageType: Image
+      Architectures: [x86_64]
+      MemorySize: 1536            # more memory = more CPU = faster cold start
+      Timeout: 120                # LangGraph pipeline + LLM calls
+      FunctionUrlConfig:
+        AuthType: NONE            # public URL; the app checks JWTs itself
+      Environment:
+        Variables:
+          DB_BACKEND: dynamodb
+          DDB_TABLE_PREFIX: !Sub "${AWS::StackName}-"
+          DEMO_MODE: "true"       # Jira tickets are drafted, never sent
+          LLM_PROVIDER: groq
+          GROQ_API_KEY: !Ref GroqApiKey
+          GROQ_MODEL: !Ref GroqModel
+          JWT_SECRET: !Ref JwtSecret
+          ALLOWED_ORIGINS: !If
+            - WithFrontend
+            - !Sub "https://${Frontend.DomainName},${ExtraAllowedOrigins}"
+            - !Ref ExtraAllowedOrigins
+          ANALYZE_RATE_LIMIT: "10"
+          MAX_INPUT_CHARS: "20000"
+          LANGSMITH_TRACING: !If [WithLangsmith, "true", "false"]
+          LANGSMITH_API_KEY: !Ref LangsmithApiKey
+          LANGSMITH_PROJECT: qa-assistant-aws
+          LANGSMITH_HIDE_INPUTS: "true"     # public demo: don't store user text in traces
+          LANGSMITH_HIDE_OUTPUTS: "true"
+      Policies:                   # least privilege: only these 5 tables (+ their indexes)
+        - DynamoDBCrudPolicy: { TableName: !Ref UsersTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref ProjectsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref SessionsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref AnalysesTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref TicketsTable }
+    Metadata:
+      Dockerfile: deploy/Dockerfile
+      DockerContext: ..
+      DockerTag: latest
+
+  # ------------------------------------------------------------- frontend
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Condition: WithFrontend
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      PublicAccessBlockConfiguration:   # private bucket; only CloudFront can read
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  FrontendOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Condition: WithFrontend
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-oac"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  Frontend:
+    Type: AWS::CloudFront::Distribution
+    Condition: WithFrontend
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "${AWS::StackName} frontend"
+        DefaultRootObject: index.html
+        HttpVersion: http2
+        PriceClass: PriceClass_200
+        Origins:
+          - Id: s3-frontend
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            S3OriginConfig: { OriginAccessIdentity: "" }
+            OriginAccessControlId: !GetAtt FrontendOAC.Id
+        DefaultCacheBehavior:
+          TargetOriginId: s3-frontend
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # AWS managed "CachingOptimized"
+          Compress: true
+        CustomErrorResponses:      # React Router: unknown paths -> index.html
+          - { ErrorCode: 403, ResponseCode: 200, ResponsePagePath: /index.html, ErrorCachingMinTTL: 0 }
+          - { ErrorCode: 404, ResponseCode: 200, ResponsePagePath: /index.html, ErrorCachingMinTTL: 0 }
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: WithFrontend
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowCloudFrontRead
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub "${FrontendBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Frontend}"
+
+Outputs:
+  ApiUrl:
+    Description: Backend Function URL
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
+  FrontendUrl:
+    Condition: WithFrontend
+    Description: Website
+    Value: !Sub "https://${Frontend.DomainName}"
+  FrontendBucketName:
+    Condition: WithFrontend
+    Value: !Ref FrontendBucket
+  DistributionId:
+    Condition: WithFrontend
+    Value: !Ref Frontend
