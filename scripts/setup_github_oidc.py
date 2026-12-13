@@ -43,7 +43,11 @@ trust = {
         "Action": "sts:AssumeRoleWithWebIdentity",
         "Condition": {"StringEquals": {
             f"{HOST}:aud": "sts.amazonaws.com",
-            f"{HOST}:sub": f"repo:{REPO}:ref:refs/heads/{BRANCH}",
+                        
+            f"{HOST}:sub": [
+                f"repo:{REPO}:ref:refs/heads/{BRANCH}",
+                f"repo:Vaish0202@134643670/qa-assistant@1329660278:ref:refs/heads/{BRANCH}",
+            ],
         }},
     }],
 }

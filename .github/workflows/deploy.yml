@@ -57,7 +57,7 @@ jobs:
               "JwtSecret=$JWT_SECRET" \
               "LangsmithApiKey=$LANGSMITH_API_KEY" \
               "DeployFrontend=${{ inputs.deploy_frontend }}" \
-              "ExtraAllowedOrigins=http://localhost:5173"
+              "ExtraAllowedOrigins=http://localhost:5173,${{ vars.FRONTEND_ORIGIN }}"
 
       - name: Read stack outputs
         id: out
