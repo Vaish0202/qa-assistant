@@ -393,16 +393,16 @@ export default function ResultCard({ result }) {
             <div className="bg-[#13131f] border border-[#2a2a3d] rounded-2xl p-5">
               <h3 className="text-white font-semibold mb-4">Test Summary</h3>
               <div className="space-y-3 text-sm">
-                <div>
-                  <p className="text-[#6b7280] text-xs">Status</p>
+                                <div>
+                  <p className="text-[#6b7280] text-xs">Test Result</p>
                   <p className="text-red-400 flex items-center gap-1">
-                    <span>⊗</span> FAILED
+                    <span>⊗</span> Failed (input test)
                   </p>
                 </div>
                 <div>
                   <p className="text-[#6b7280] text-xs">Analysis Time</p>
                   <p className="text-white">
-                    {result.processing_time_seconds}s
+                    {result.processing_time_seconds != null ? `${result.processing_time_seconds}s` : "—"}
                   </p>
                 </div>
                 <div>
