@@ -1,0 +1,81 @@
+name: Collect real-world test set
+
+# Step 2.4: real CI failures from public GitHub projects, labelled by how the developer fixed them.
+# Read-only: uses this repo's GITHUB_TOKEN only to READ public data. No secrets, no pushes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: "Comma-separated owner/repo list"
+        default: "pallets/flask,pallets/click,pallets/werkzeug,encode/httpx,encode/starlette,pydantic/pydantic,python-attrs/attrs,marshmallow-code/marshmallow,fastapi/fastapi,Textualize/rich,aio-libs/aiohttp,scrapy/scrapy,axios/axios,date-fns/date-fns,expressjs/express,prettier/prettier,colinhacks/zod,immerjs/immer,calcom/cal.com,excalidraw/excalidraw,n8n-io/n8n,outline/outline,toeverything/AFFiNE,appsmithorg/appsmith"
+      per_repo:
+        description: "Max cases kept per repo"
+        default: "12"
+      max_pages:
+        description: "How many pages of 100 recent CI runs to scan per repo"
+        default: "5"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install requests pytest
+
+      - name: Self-test (offline)
+        working-directory: evaluation/dataset_creation/real_world
+        run: python -m pytest test_collect.py -q
+
+      - name: Collect
+        working-directory: evaluation/dataset_creation/real_world
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -u collect.py \
+            --repos "${{ inputs.repos }}" \
+            --per-repo "${{ inputs.per_repo }}" \
+            --max-pages "${{ inputs.max_pages }}" \
+            --out real_world.jsonl
+
+      - name: Summary
+        if: always()
+        working-directory: evaluation/dataset_creation/real_world
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, os, collections
+          recs = [json.loads(l) for l in open("real_world.jsonl")] if os.path.exists("real_world.jsonl") else []
+          st = json.load(open("real_world.stats.json")) if os.path.exists("real_world.stats.json") else {"repos": {}}
+          print(f"## Real-world set: {len(recs)} cases  (API calls {st.get('api_calls')}, left {st.get('api_remaining')})\n")
+          c = collections.Counter((r["framework"], r["label"]) for r in recs)
+          print("| framework | bug | failed_testcase |\n|---|---|---|")
+          for fw in ("unit", "api", "ui"):
+              print(f"| {fw} | {c[(fw,'bug')]} | {c[(fw,'failed_testcase')]} |")
+          print("\n| repo | runs | pairs | bug | failed_testcase | top skip reasons |\n|---|---|---|---|---|---|")
+          for repo, s in st["repos"].items():
+              k = s.get("kept", {})
+              sk = ", ".join(f"{a}={b}" for a, b in sorted(s.get("skipped", {}).items(), key=lambda x: -x[1])[:4])
+              print(f"| {repo} | {s.get('runs','')} | {s.get('pairs','')} | {k.get('bug',0)} | {k.get('failed_testcase',0)} | {sk or s.get('error','')} |")
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-world-set
+          path: |
+            evaluation/dataset_creation/real_world/real_world.jsonl
+            evaluation/dataset_creation/real_world/real_world.stats.json
+          if-no-files-found: warn
