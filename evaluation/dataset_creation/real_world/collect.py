@@ -207,12 +207,13 @@ def describe(failing):
 
 
 # ------------------------------------------------------------------ pairing failed -> next passed
+EVENTS = ("push", "pull_request", "pull_request_target")
 def pair_runs(runs):
     """runs: workflow-run dicts (any order). Yields (failed, next_passed) pairs, where
     'next' = the next COMPLETED run of the same workflow, branch and head repo."""
     groups = defaultdict(list)
     for r in runs:
-        if r.get("status") != "completed" or r.get("event") not in ("push", "pull_request"):
+        if r.get("status") != "completed" or r.get("event") not in EVENTS:
             continue
         br = r.get("head_branch") or ""
         if br.startswith(("dependabot/", "renovate/", "pre-commit-ci", "gh-readonly-queue/")):
@@ -254,17 +255,55 @@ class GH:
         return (r.content if raw else r.json()), 200
 
 
-def fetch_runs(gh, repo, max_pages):
+def fetch_failed_runs(gh, repo, since, max_pages):
+    """Most recent FAILED runs (newest first) created on/after `since` (logs still downloadable)."""
     runs = []
     for page in range(1, max_pages + 1):
-        data, st = gh.get(f"/repos/{repo}/actions/runs", status="completed", per_page=100, page=page)
+        data, st = gh.get(f"/repos/{repo}/actions/runs", status="failure", created=f">={since}",
+                          per_page=100, page=page)
         if not data:
-            print(f"  runs page {page}: HTTP {st}", flush=True)
+            print(f"  failed-runs page {page}: HTTP {st}", flush=True)
             break
         runs += data.get("workflow_runs", [])
         if len(data.get("workflow_runs", [])) < 100:
             break
     return runs
+
+
+def branch_runs(gh, repo, workflow_id, branch, since):
+    """All completed runs of one workflow on one branch since `since` (max 200)."""
+    runs = []
+    for page in (1, 2):
+        data, st = gh.get(f"/repos/{repo}/actions/workflows/{workflow_id}/runs", branch=branch,
+                          status="completed", created=f">={since}", per_page=100, page=page)
+        if not data:
+            break
+        runs += data.get("workflow_runs", [])
+        if len(data.get("workflow_runs", [])) < 100:
+            break
+    return runs
+
+
+def find_pairs(gh, repo, failed, since, max_calls):
+    """For each failed run, find the run right after it (same workflow/branch/head repo).
+    Keep it only if that next run passed. One API call per distinct (workflow, branch)."""
+    cache, pairs, seen_ids = {}, [], set()
+    for f in failed:
+        if gh.calls >= max_calls:
+            break
+        br = f.get("head_branch") or ""
+        if f.get("event") not in EVENTS or br.startswith(
+                ("dependabot/", "renovate/", "pre-commit-ci", "gh-readonly-queue/")):
+            continue
+        key = (f["workflow_id"], br)
+        if key not in cache:
+            cache[key] = branch_runs(gh, repo, f["workflow_id"], br, since)
+        group = {r["id"]: r for r in cache[key] + [f]}.values()
+        for a, b in pair_runs(list(group)):
+            if a["id"] == f["id"] and a["id"] not in seen_ids:
+                seen_ids.add(a["id"])
+                pairs.append((a, b))
+    return pairs
 
 
 def job_log(gh, repo, run_id):
@@ -300,18 +339,23 @@ def file_at(gh, repo, path, sha):
         return ""
 
 
-def collect_repo(gh, repo, per_repo, max_pages, out, stats, seen, min_remaining):
+def collect_repo(gh, repo, per_repo, max_pages, out, stats, seen, min_remaining,
+                 since="2000-01-01", max_calls_per_repo=400):
     kept = {"bug": 0, "failed_testcase": 0}
     cap = max(1, per_repo // 2) + 2          # keep a repo from being all one label
-    runs = fetch_runs(gh, repo, max_pages)
-    pairs = list(pair_runs(runs))
-    print(f"[{repo}] runs={len(runs)} failed->passed pairs={len(pairs)}", flush=True)
-    st = stats.setdefault(repo, {"runs": len(runs), "pairs": len(pairs), "skipped": {},
+    budget = gh.calls + max_calls_per_repo
+    failed = fetch_failed_runs(gh, repo, since, max_pages)
+    pairs = find_pairs(gh, repo, failed, since, budget - 50)
+    print(f"[{repo}] failed runs={len(failed)} failed->passed pairs={len(pairs)}", flush=True)
+    st = stats.setdefault(repo, {"runs": len(failed), "pairs": len(pairs), "skipped": {},
                                   "kept": kept})
     skip = lambda why: st["skipped"].__setitem__(why, st["skipped"].get(why, 0) + 1)
 
     for fail, ok in pairs:
         if sum(kept.values()) >= per_repo:
+            break
+        if gh.calls >= budget:
+            st["stopped"] = "repo_call_budget"
             break
         if gh.remaining is not None and gh.remaining < min_remaining:
             print(f"  stopping: API budget low ({gh.remaining} left)", flush=True)
@@ -319,7 +363,7 @@ def collect_repo(gh, repo, per_repo, max_pages, out, stats, seen, min_remaining)
             return "rate_limit"
         if fail["head_sha"] == ok["head_sha"]:
             skip("flaky_same_commit"); continue
-        key = (repo, fail["head_sha"], ok["head_sha"])
+        key = (repo, fail["head_sha"])
         if key in seen:
             skip("duplicate_pair"); continue
         seen.add(key)
@@ -387,7 +431,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repos", required=True, help="comma-separated owner/repo list")
     ap.add_argument("--per-repo", type=int, default=12)
-    ap.add_argument("--max-pages", type=int, default=5, help="x100 most recent completed runs per repo")
+    ap.add_argument("--max-pages", type=int, default=5, help="x100 most recent FAILED runs per repo")
+    ap.add_argument("--days", type=int, default=80, help="only runs newer than this (GitHub deletes logs after ~90 days)")
+    ap.add_argument("--max-calls-per-repo", type=int, default=400)
     ap.add_argument("--min-remaining", type=int, default=40, help="stop when API budget drops below this")
     ap.add_argument("--out", default="real_world.jsonl")
     a = ap.parse_args()
@@ -395,6 +441,8 @@ def main():
     gh = GH(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
     repos = [r.strip() for r in a.repos.split(",") if r.strip()]
     stats, seen = {}, set()
+    since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - a.days * 86400))
+    print(f"looking at failed runs since {since}", flush=True)
     with open(a.out, "a", encoding="utf-8") as out:
         for repo in repos:
             if repo in TRAINING_PROJECTS:
@@ -402,7 +450,7 @@ def main():
                 continue
             try:
                 if collect_repo(gh, repo, a.per_repo, a.max_pages, out, stats, seen,
-                                a.min_remaining) == "rate_limit":
+                                a.min_remaining, since, a.max_calls_per_repo) == "rate_limit":
                     break
             except Exception as e:                       # one bad repo must not kill the run
                 print(f"[{repo}] ERROR {type(e).__name__}: {e}", flush=True)
