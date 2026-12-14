@@ -232,44 +232,30 @@
       ]
     },
     {
-      "name": "todomvc-react",
+      "name": "blueimp-mail",
       "group": "ui-playwright",
       "framework": "playwright",
-      "license": "MIT (app: tastejs/todomvc) + Apache-2.0 (tests: microsoft/playwright examples/todomvc)",
+      "license": "MIT",
       "repos": [
         {
-          "url": "https://github.com/tastejs/todomvc",
-          "sha": "ff43b02e59dfa604386bb382034b2cd07c2bcd8a",
-          "dir": "todomvc",
-          "sparse": [
-            "examples/react"
-          ]
-        },
-        {
-          "url": "https://github.com/microsoft/playwright",
-          "sha": "dcbcc870499b8c4f05da35d9a52cc9c930cc5b7a",
-          "dir": "playwright",
-          "sparse": [
-            "examples/todomvc"
-          ]
+          "url": "https://github.com/blueimp/playwright-example",
+          "sha": "cee2a75e98dca8c3ddbda097b2828688de467151",
+          "dir": "mailapp"
         }
       ],
       "setup": [
-        "cd todomvc/examples/react && npm ci --no-audit --no-fund",
-        "cp -r playwright/examples/todomvc ui-tests",
-        "sed -i 's#https://demo.playwright.dev/todomvc#http://localhost:7002/#g' ui-tests/tests/fixtures.ts",
-        "grep -rl \"todo-title\" ui-tests/tests | xargs -r sed -i \"s#'todo-title'#'todo-item-label'#g\"",
-        "cd ui-tests && npm install --no-audit --no-fund && npx playwright install --with-deps chromium"
+        "docker run -d --name mailhog -p 1025:1025 -p 8025:8025 mailhog/mailhog",
+        "python -m pip install -q itsdangerous",
+        "cd mailapp && npm ci --no-audit --no-fund && npm install --no-save --no-audit --no-fund @playwright/test@1 && npx playwright install --with-deps chromium"
       ],
-      "test": "cd todomvc/examples/react && npm run build >/dev/null 2>&1 && (npx --yes http-server dist -p 7002 -s -c-1 >/dev/null 2>&1 &) && sleep 3 && cd ../../../ui-tests && PLAYWRIGHT_JSON_OUTPUT_NAME={results} npx playwright test --project=chromium --retries=0 --workers=2 --reporter=json",
+      "test": "cd mailapp && (SERVER_PORT=8080 SMTP_HOST=localhost:1025 python src/server.py >/dev/null 2>&1 & echo $! > ../server.pid) && sleep 2 && PLAYWRIGHT_JSON_OUTPUT_NAME={results} npx playwright test --project=chromium --retries=0 --workers=2 --reporter=json; code=$?; kill $(cat ../server.pid) 2>/dev/null; sleep 1; exit $code",
       "results": "playwright-json",
       "app_globs": [
-        "todomvc/examples/react/src/**/*.jsx",
-        "todomvc/examples/react/src/**/*.js"
+        "mailapp/src/server.py"
       ],
       "test_globs": [
-        "ui-tests/tests/**/*.spec.ts",
-        "ui-tests/tests/fixtures.ts"
+        "mailapp/test/spec/*.spec.ts",
+        "mailapp/test/page/*.ts"
       ]
     }
   ]

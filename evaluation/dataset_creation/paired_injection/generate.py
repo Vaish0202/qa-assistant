@@ -173,6 +173,9 @@ def natural_variant(text):
         return text[0].swapcase() + text[1:]
     return text + "_"
 
+EXCEPTIONS = ["ValueError", "TypeError", "KeyError", "IndexError", "AttributeError",
+              "RuntimeError", "LookupError", "OverflowError"]
+
 ASSERT_PY = re.compile(r"\bassert\b|assert[A-Z]\w*\(|pytest\.approx")
 ASSERT_JS = re.compile(r"\bexpect\(|\bassert[.(]")
 
@@ -232,7 +235,9 @@ def t_wrong_exception(line, lang):
     if lang == "py":
         m = re.search(r"(pytest\.raises|assertRaises)\(\s*(\w+)", line)
         if m:
-            new = "KeyError" if m.group(2) != "KeyError" else "IndexError"
+            options = [e for e in EXCEPTIONS if e != m.group(2)]
+            # deterministic but varied choice (no single exception name becomes a giveaway)
+            new = options[int(hashlib.md5(line.encode()).hexdigest(), 16) % len(options)]
             return [_replace_at(line, m.start(2), m.end(2), new)]
         return []
     i = line.find(".toThrow(")
@@ -378,6 +383,7 @@ def describe(test_id):
 def clean_log(text, work):
     text = text.replace(work.rstrip("/") + "/", "").replace(work, "")
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)              # colour codes from jest/playwright
+    text = re.sub(r"\(\d+(\.\d+)?\s*m?s\)", "", text)      # timings like "(343 ms)" are noise
     return text.strip()[:MAX_LOG]
 
 
@@ -405,6 +411,7 @@ def generate(project, base, per_class, max_minutes, seed, out_path=None):
     if out_path:
         open(out_path, "w").close()                       # start a fresh output file
     cap_type = max(2, int(0.35 * per_class + 0.999))     # no mutation type > ~35% of a class
+    cap_flip = max(1, int(0.15 * per_class + 0.999))     # inverted assertions are rare in real life
     kept_type = {}
     records, seen_logs = [], set()
     deadline = time.time() + max_minutes * 60
@@ -421,7 +428,7 @@ def generate(project, base, per_class, max_minutes, seed, out_path=None):
             break
         label = min(todo, key=lambda lbl: stats["kept"][lbl])   # keep the classes balanced
         path, no, old_line, new_line, mutator = queues[label].pop(0)
-        if kept_type.get((label, mutator), 0) >= cap_type:
+        if kept_type.get((label, mutator), 0) >= (cap_flip if mutator == "flipped_assertion" else cap_type):
             skip("type_cap_reached")
             continue
         stats["attempts"] += 1
