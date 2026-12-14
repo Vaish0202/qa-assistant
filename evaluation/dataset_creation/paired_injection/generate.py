@@ -34,6 +34,8 @@ from check_project import check, load_projects, run_tests  # noqa: E402
 
 MAX_LOG = 3000          # characters of runner output kept per record
 MAX_SNIPPET = 60        # lines of test code kept per record
+# errors that mean our test edit broke the test file itself (unrealistic)
+ARTIFACT_ERRORS = re.compile(r"NameError|ReferenceError|SyntaxError|IndentationError|is not defined")
 
 
 # ============================================================ helpers
@@ -261,20 +263,22 @@ def t_wrong_locator(line, lang):
 
 
 def t_drop_setup(line, lang):
-    """Remove a setup/action line (not an assertion) -> the test misses a step."""
+    """Remove one ACTION line (a call like client.post(...), page.click(), db.commit())
+    -> the test misses a step. Never removes assignments/declarations (that would
+    only create an artificial NameError) or continuation lines."""
     s = line.strip()
-    if _is_assert(line, lang) or not re.search(r"\w\(", s) or s.startswith(("def ", "class ", "return", "with ",
-                                                                             "for ", "if ", "test(", "it(",
-                                                                             "describe(", "async ", "})", "const {")):
+    if _is_assert(line, lang) or s.startswith((".", ")", "}", "]", ",", "def ", "class ", "return", "with ",
+                                                "for ", "if ", "elif ", "else", "try", "except", "test(", "it(",
+                                                "describe(", "const ", "let ", "var ", "async ", "expect(")):
         return []
-    if lang == "py":
-        if re.match(r"^\w+\s*=", s) is None and not re.search(r"\.(post|put|add|insert|create|fill|click|"
-                                                                r"set\w*|append|update|commit|execute)\(", s):
-            return []
-        return [""]                                  # step deleted (blank line keeps line numbers)
-    if not re.search(r"\.(click|fill|press|type|check|goto|post|put|set\w*|push|add)\(", s):
+    call = r"^(await\s+)?[A-Za-z_][\w.\[\]'\"]*\(.*\)\s*;?\s*$"   # a single call statement
+    before_call = mask_strings(s).split("(", 1)[0]          # "x = f()" is an assignment, "f(a=1)" is not
+    if not re.match(call, s) or re.search(r"(?<![=!<>])=(?!=)", before_call):
         return []
-    return [""]
+    if not re.search(r"\.(post|put|patch|delete|add|insert|create|fill|click|press|type|check|goto|"
+                     r"set\w*|append|update|commit|execute|login|register|save|push|reset)\(", s):
+        return []
+    return [""]                                  # step deleted (blank line keeps line numbers)
 
 
 APP_MUTATORS = [("arith_operator", m_arith), ("comparison_operator", m_compare),
@@ -378,7 +382,7 @@ def clean_log(text, work):
 
 
 # ============================================================ main loop
-def generate(project, base, per_class, max_minutes, seed):
+def generate(project, base, per_class, max_minutes, seed, out_path=None):
     rng = random.Random(f"{project['name']}-{seed}")
     work = os.path.join(base, "work", project["name"])
     stats = {"project": project["name"], "attempts": 0, "kept": {"bug": 0, "failed_testcase": 0},
@@ -395,6 +399,11 @@ def generate(project, base, per_class, max_minutes, seed):
               "failed_testcase": candidates(test_files, TEST_MUTATORS, rng)}
     stats["candidates"] = {k: len(v) for k, v in queues.items()}
     limit_newly = max(3, int(0.2 * len(passing)))         # keep local failures, not crashes
+    run_timeout = max(60, int(10 * report.get("seconds", 30)))   # 10x a normal test run
+    mem_mb = project.get("mem_limit_mb")                  # e.g. 3072 for Python projects
+    stats["run_timeout_s"] = run_timeout
+    if out_path:
+        open(out_path, "w").close()                       # start a fresh output file
     cap_type = max(2, int(0.35 * per_class + 0.999))     # no mutation type > ~35% of a class
     kept_type = {}
     records, seen_logs = [], set()
@@ -433,7 +442,11 @@ def generate(project, base, per_class, max_minutes, seed):
         try:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(mutated)
-            statuses, code, out, secs = run_tests(project, work, results_path, timeout=600)
+            statuses, code, out, secs = run_tests(project, work, results_path,
+                                                  timeout=run_timeout, mem_mb=mem_mb)
+            if code == 124:
+                skip("timeout")
+                continue
             newly = sorted(t for t in passing if statuses.get(t, ("missing", ""))[0] == "failed")
             if not statuses:
                 skip("no_results")
@@ -450,6 +463,9 @@ def generate(project, base, per_class, max_minutes, seed):
             log = clean_log(statuses[pick][1], work)
             if len(log) < 20:
                 skip("empty_log")
+                continue
+            if label == "failed_testcase" and ARTIFACT_ERRORS.search(log):
+                skip("artifact_error")             # broken test file, not a realistic test mistake
                 continue
             h = hashlib.sha1(log.encode()).hexdigest()
             if h in seen_logs:
@@ -492,7 +508,10 @@ def generate(project, base, per_class, max_minutes, seed):
             "n_tests_failed": len(newly),
             "test_seconds": secs,
         })
-        print(f"  kept {label:<16} {mutator:<22} {relpath}:{no + 1}  -> {pick[:70]}")
+        if out_path:                                      # save at once: a crash keeps what we have
+            with open(out_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(records[-1], ensure_ascii=False) + "\n")
+        print(f"  kept {label:<16} {mutator:<22} {relpath}:{no + 1}  -> {pick[:70]}", flush=True)
     stats["minutes"] = round((max_minutes * 60 - max(0, deadline - time.time())) / 60, 1)
     return records, stats
 
@@ -509,13 +528,11 @@ def main():
     projects = load_projects()
     if args.project not in projects:
         sys.exit(f"unknown project {args.project!r}")
-    records, stats = generate(projects[args.project], args.base, args.per_class,
-                              args.max_minutes, args.seed)
     out_dir = os.path.join(args.base, "out")
     os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, f"{args.project}.jsonl"), "w", encoding="utf-8") as f:
-        for r in records:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    records, stats = generate(projects[args.project], args.base, args.per_class,
+                              args.max_minutes, args.seed,
+                              out_path=os.path.join(out_dir, f"{args.project}.jsonl"))
     with open(os.path.join(out_dir, f"{args.project}.stats.json"), "w", encoding="utf-8") as f:
         json.dump(stats, f, indent=2)
     print(json.dumps(stats, indent=2))
