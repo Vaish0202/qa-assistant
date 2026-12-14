@@ -13,8 +13,14 @@ on:
         description: "Max cases kept per repo"
         default: "12"
       max_pages:
-        description: "How many pages of 100 recent CI runs to scan per repo"
-        default: "5"
+        description: "How many pages of 100 recent FAILED runs to scan per repo"
+        default: "3"
+      days:
+        description: "Only failures from the last N days (GitHub deletes logs after ~90)"
+        default: "80"
+      max_calls:
+        description: "GitHub API calls allowed per repo (5000/hour in total)"
+        default: "200"
 
 permissions:
   contents: read
@@ -49,6 +55,8 @@ jobs:
             --repos "${{ inputs.repos }}" \
             --per-repo "${{ inputs.per_repo }}" \
             --max-pages "${{ inputs.max_pages }}" \
+            --days "${{ inputs.days }}" \
+            --max-calls-per-repo "${{ inputs.max_calls }}" \
             --out real_world.jsonl
 
       - name: Summary
@@ -64,7 +72,7 @@ jobs:
           print("| framework | bug | failed_testcase |\n|---|---|---|")
           for fw in ("unit", "api", "ui"):
               print(f"| {fw} | {c[(fw,'bug')]} | {c[(fw,'failed_testcase')]} |")
-          print("\n| repo | runs | pairs | bug | failed_testcase | top skip reasons |\n|---|---|---|---|---|---|")
+          print("\n| repo | failed runs | pairs | bug | failed_testcase | top skip reasons |\n|---|---|---|---|---|---|")
           for repo, s in st["repos"].items():
               k = s.get("kept", {})
               sk = ", ".join(f"{a}={b}" for a, b in sorted(s.get("skipped", {}).items(), key=lambda x: -x[1])[:4])
