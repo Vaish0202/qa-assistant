@@ -14,6 +14,7 @@ not for your laptop. Writes out/<name>.json (summary + list of passing tests).
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -28,15 +29,25 @@ def load_projects():
         return {p["name"]: p for p in json.load(f)["projects"]}
 
 
-def sh(cmd, cwd, timeout):
-    """Run a bash command; return (exit code, combined output)."""
+def sh(cmd, cwd, timeout, mem_mb=None):
+    """Run a bash command in its own process group; return (exit code, output).
+    On timeout the WHOLE group is killed (no leftover child processes).
+    mem_mb caps memory (ulimit -v) so a runaway test cannot crash the machine."""
+    if mem_mb:
+        cmd = f"ulimit -v {int(mem_mb) * 1024}; {cmd}"
+    p = subprocess.Popen(["bash", "-c", cmd], cwd=cwd, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, errors="replace",
+                         start_new_session=True)
     try:
-        r = subprocess.run(["bash", "-c", cmd], cwd=cwd, capture_output=True,
-                           text=True, timeout=timeout)
-        return r.returncode, (r.stdout or "") + (r.stderr or "")
-    except subprocess.TimeoutExpired as e:
-        out = (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        return 124, out + f"\n[timeout after {timeout}s]"
+        out, _ = p.communicate(timeout=timeout)
+        return p.returncode, out or ""
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        out, _ = p.communicate()
+        return 124, (out or "") + f"\n[timeout after {timeout}s]"
 
 
 def clone(repo, work):
@@ -57,7 +68,6 @@ def clone(repo, work):
             raise RuntimeError(f"git failed in {repo['dir']}: {s}\n{out[-2000:]}")
 
 
-# --------------------------------------------------------- result parsers
 # --------------------------------------------------------- result parsers
 # Each parser returns {test_id: (status, message)}; status is
 # "passed" | "failed" | "skipped" and message is the failure text ("" if none).
@@ -125,13 +135,14 @@ PARSERS = {"pytest-junit": parse_pytest_junit, "jest-json": parse_jest_json,
            "playwright-json": parse_playwright_json}
 
 
-def run_tests(project, work, results_path, timeout=900):
-    """Run the project's test command; return (statuses dict, exit code, output, seconds)."""
+def run_tests(project, work, results_path, timeout=900, mem_mb=None):
+    """Run the project's test command.
+    Returns ({test_id: (status, message)}, exit code, output, seconds)."""
     if os.path.exists(results_path):
         os.remove(results_path)
     cmd = project["test"].replace("{results}", results_path)
     start = time.time()
-    code, out = sh(cmd, work, timeout)
+    code, out = sh(cmd, work, timeout, mem_mb)
     secs = round(time.time() - start, 1)
     statuses = {}
     if os.path.exists(results_path) and os.path.getsize(results_path) > 0:
@@ -180,12 +191,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--project")
     ap.add_argument("--list", action="store_true", help="print project names as JSON")
+    ap.add_argument("--only", default="", help="with --list: comma-separated subset (empty = all)")
     ap.add_argument("--base", default=os.getcwd(), help="folder for work/ and out/")
     args = ap.parse_args()
 
     projects = load_projects()
     if args.list:
-        print(json.dumps(sorted(projects)))
+        wanted = [n.strip() for n in args.only.split(",") if n.strip()]
+        unknown = [n for n in wanted if n not in projects]
+        if unknown:
+            sys.exit(f"unknown project(s) {unknown}; choose from {sorted(projects)}")
+        print(json.dumps(sorted(wanted or projects)))
         return
     if args.project not in projects:
         sys.exit(f"unknown project {args.project!r}; choose from {sorted(projects)}")

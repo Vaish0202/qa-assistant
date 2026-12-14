@@ -7,6 +7,9 @@ name: Generate dataset v2
 on:
   workflow_dispatch:
     inputs:
+      only:
+        description: "Only these projects (comma-separated, empty = all)"
+        default: ""
       per_class:
         description: "Cases per label per project (bug / failed_testcase)"
         default: "25"
@@ -25,7 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: list
-        run: echo "projects=$(python3 evaluation/dataset_creation/paired_injection/check_project.py --list)" >> "$GITHUB_OUTPUT"
+        env:
+          ONLY: ${{ inputs.only }}
+        run: echo "projects=$(python3 evaluation/dataset_creation/paired_injection/check_project.py --list --only "$ONLY")" >> "$GITHUB_OUTPUT"
 
   generate:
     needs: list
@@ -50,7 +55,7 @@ jobs:
           PER_CLASS: ${{ inputs.per_class }}
           MAX_MINUTES: ${{ inputs.max_minutes }}
         run: |
-          python evaluation/dataset_creation/paired_injection/generate.py \
+          python -u evaluation/dataset_creation/paired_injection/generate.py \
             --project "${{ matrix.project }}" --per-class "$PER_CLASS" \
             --max-minutes "$MAX_MINUTES" --base "$RUNNER_TEMP/ds"
       - uses: actions/upload-artifact@v4

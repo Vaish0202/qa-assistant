@@ -6,109 +6,230 @@
       "group": "python-unit",
       "framework": "unit",
       "license": "MIT",
-      "repos": [{"url": "https://github.com/python-humanize/humanize", "sha": "465744dd5668b7f411cce3104d87cfe6f9b0f9b2", "dir": "humanize"}],
-      "setup": ["cd humanize && python -m pip install -q -e '.[tests]' pytest"],
+      "repos": [
+        {
+          "url": "https://github.com/python-humanize/humanize",
+          "sha": "465744dd5668b7f411cce3104d87cfe6f9b0f9b2",
+          "dir": "humanize"
+        }
+      ],
+      "setup": [
+        "cd humanize && python -m pip install -q -e '.[tests]' pytest"
+      ],
       "test": "cd humanize && python -m pytest -q -p no:cacheprovider -o addopts='' --junitxml={results} tests",
       "results": "pytest-junit",
-      "app_globs": ["humanize/src/humanize/**/*.py"],
-      "test_globs": ["humanize/tests/**/*.py"]
+      "app_globs": [
+        "humanize/src/humanize/**/*.py"
+      ],
+      "test_globs": [
+        "humanize/tests/**/*.py"
+      ],
+      "mem_limit_mb": 3072
     },
     {
       "name": "python-tabulate",
       "group": "python-unit",
       "framework": "unit",
       "license": "MIT",
-      "repos": [{"url": "https://github.com/astanin/python-tabulate", "sha": "268615a5c27dc40e5c22454c07b44d5c50410da0", "dir": "python-tabulate"}],
-      "setup": ["cd python-tabulate && python -m pip install -q -e . pytest"],
+      "repos": [
+        {
+          "url": "https://github.com/astanin/python-tabulate",
+          "sha": "268615a5c27dc40e5c22454c07b44d5c50410da0",
+          "dir": "python-tabulate"
+        }
+      ],
+      "setup": [
+        "cd python-tabulate && python -m pip install -q -e . pytest"
+      ],
       "test": "cd python-tabulate && python -m pytest -q -p no:cacheprovider -o addopts='' --junitxml={results} test",
       "results": "pytest-junit",
-      "app_globs": ["python-tabulate/tabulate/**/*.py"],
-      "test_globs": ["python-tabulate/test/**/*.py"]
+      "app_globs": [
+        "python-tabulate/tabulate/**/*.py"
+      ],
+      "test_globs": [
+        "python-tabulate/test/**/*.py"
+      ],
+      "mem_limit_mb": 3072
     },
     {
       "name": "boltons",
       "group": "python-unit",
       "framework": "unit",
       "license": "BSD-3-Clause",
-      "repos": [{"url": "https://github.com/mahmoud/boltons", "sha": "d31d821d56c8f7756af9c30a864077f2e5855321", "dir": "boltons"}],
-      "setup": ["cd boltons && python -m pip install -q -e . pytest"],
+      "repos": [
+        {
+          "url": "https://github.com/mahmoud/boltons",
+          "sha": "d31d821d56c8f7756af9c30a864077f2e5855321",
+          "dir": "boltons"
+        }
+      ],
+      "setup": [
+        "cd boltons && python -m pip install -q -e . pytest"
+      ],
       "test": "cd boltons && python -m pytest -q -p no:cacheprovider -o addopts='' --junitxml={results} tests",
       "results": "pytest-junit",
-      "app_globs": ["boltons/boltons/**/*.py"],
-      "test_globs": ["boltons/tests/**/*.py"]
+      "app_globs": [
+        "boltons/boltons/**/*.py"
+      ],
+      "test_globs": [
+        "boltons/tests/**/*.py"
+      ],
+      "mem_limit_mb": 3072
     },
     {
       "name": "python-slugify",
       "group": "python-unit",
       "framework": "unit",
       "license": "MIT",
-      "repos": [{"url": "https://github.com/un33k/python-slugify", "sha": "1993bc32d58d5ef1d4dcd3aaf740369c9671cdb2", "dir": "python-slugify"}],
-      "setup": ["cd python-slugify && python -m pip install -q -e . pytest"],
+      "repos": [
+        {
+          "url": "https://github.com/un33k/python-slugify",
+          "sha": "1993bc32d58d5ef1d4dcd3aaf740369c9671cdb2",
+          "dir": "python-slugify"
+        }
+      ],
+      "setup": [
+        "cd python-slugify && python -m pip install -q -e . pytest"
+      ],
       "test": "cd python-slugify && python -m pytest -q -p no:cacheprovider -o addopts='' --junitxml={results} tests",
       "results": "pytest-junit",
-      "app_globs": ["python-slugify/slugify/**/*.py"],
-      "test_globs": ["python-slugify/tests/**/*.py"]
+      "app_globs": [
+        "python-slugify/slugify/**/*.py"
+      ],
+      "test_globs": [
+        "python-slugify/tests/**/*.py"
+      ],
+      "mem_limit_mb": 3072
     },
     {
       "name": "toolz",
       "group": "python-unit",
       "framework": "unit",
       "license": "BSD-3-Clause",
-      "repos": [{"url": "https://github.com/pytoolz/toolz", "sha": "451af60dec590a6010e2babdbf391ea8f815122f", "dir": "toolz"}],
-      "setup": ["cd toolz && python -m pip install -q -e . pytest"],
+      "repos": [
+        {
+          "url": "https://github.com/pytoolz/toolz",
+          "sha": "451af60dec590a6010e2babdbf391ea8f815122f",
+          "dir": "toolz"
+        }
+      ],
+      "setup": [
+        "cd toolz && python -m pip install -q -e . pytest"
+      ],
       "test": "cd toolz && python -m pytest -q -p no:cacheprovider -o addopts='' --junitxml={results} toolz/tests",
       "results": "pytest-junit",
-      "app_globs": ["toolz/toolz/*.py", "toolz/toolz/curried/*.py"],
-      "test_globs": ["toolz/toolz/tests/*.py"]
+      "app_globs": [
+        "toolz/toolz/*.py",
+        "toolz/toolz/curried/*.py"
+      ],
+      "test_globs": [
+        "toolz/toolz/tests/*.py"
+      ],
+      "mem_limit_mb": 3072
     },
     {
       "name": "flaskr",
       "group": "python-api",
       "framework": "api",
       "license": "BSD-3-Clause",
-      "repos": [{"url": "https://github.com/pallets/flask", "sha": "49943b5a94413a530761350f04e896f76e8d620e", "dir": "flask", "sparse": ["examples/tutorial"]}],
-      "setup": ["cd flask/examples/tutorial && python -m pip install -q -e '.[test]' pytest"],
+      "repos": [
+        {
+          "url": "https://github.com/pallets/flask",
+          "sha": "49943b5a94413a530761350f04e896f76e8d620e",
+          "dir": "flask",
+          "sparse": [
+            "examples/tutorial"
+          ]
+        }
+      ],
+      "setup": [
+        "cd flask/examples/tutorial && python -m pip install -q -e '.[test]' pytest"
+      ],
       "test": "cd flask/examples/tutorial && python -m pytest -q -p no:cacheprovider -o addopts='' --junitxml={results} tests",
       "results": "pytest-junit",
-      "app_globs": ["flask/examples/tutorial/flaskr/**/*.py"],
-      "test_globs": ["flask/examples/tutorial/tests/**/*.py"]
+      "app_globs": [
+        "flask/examples/tutorial/flaskr/**/*.py"
+      ],
+      "test_globs": [
+        "flask/examples/tutorial/tests/**/*.py"
+      ],
+      "mem_limit_mb": 3072
     },
     {
       "name": "fastapi-task-manager",
       "group": "python-api",
       "framework": "api",
       "license": "MIT",
-      "repos": [{"url": "https://github.com/lafarch/fastapi-task-manager", "sha": "ead8adfab41b232788a4d8bb109b2a4652fe56f5", "dir": "fastapi-task-manager"}],
-      "setup": ["cd fastapi-task-manager && python -m pip install -q -r requirements.txt pytest"],
+      "repos": [
+        {
+          "url": "https://github.com/lafarch/fastapi-task-manager",
+          "sha": "ead8adfab41b232788a4d8bb109b2a4652fe56f5",
+          "dir": "fastapi-task-manager"
+        }
+      ],
+      "setup": [
+        "cd fastapi-task-manager && python -m pip install -q -r requirements.txt pytest"
+      ],
       "test": "cd fastapi-task-manager && python -m pytest -q -p no:cacheprovider -o addopts='' --junitxml={results} tests",
       "results": "pytest-junit",
-      "app_globs": ["fastapi-task-manager/app/**/*.py"],
-      "test_globs": ["fastapi-task-manager/tests/**/*.py"]
+      "app_globs": [
+        "fastapi-task-manager/app/**/*.py"
+      ],
+      "test_globs": [
+        "fastapi-task-manager/tests/**/*.py"
+      ],
+      "mem_limit_mb": 3072
     },
     {
       "name": "dayjs",
       "group": "js-jest",
       "framework": "unit",
       "license": "MIT",
-      "repos": [{"url": "https://github.com/iamkun/dayjs", "sha": "86949ca09f12ad94762ce676ba9611b44369be44", "dir": "dayjs"}],
-      "setup": ["cd dayjs && npm ci --no-audit --no-fund"],
+      "repos": [
+        {
+          "url": "https://github.com/iamkun/dayjs",
+          "sha": "86949ca09f12ad94762ce676ba9611b44369be44",
+          "dir": "dayjs"
+        }
+      ],
+      "setup": [
+        "cd dayjs && npm ci --no-audit --no-fund"
+      ],
       "test": "cd dayjs && npx jest --ci --coverage=false --json --outputFile={results}",
       "results": "jest-json",
-      "app_globs": ["dayjs/src/**/*.js"],
-      "test_globs": ["dayjs/test/**/*.test.js"]
+      "app_globs": [
+        "dayjs/src/**/*.js"
+      ],
+      "test_globs": [
+        "dayjs/test/**/*.test.js"
+      ]
     },
     {
       "name": "ms",
       "group": "js-jest",
       "framework": "unit",
       "license": "MIT",
-      "repos": [{"url": "https://github.com/vercel/ms", "sha": "4ff48cec099f0514c3e9bbca18706c9c21122bfb", "dir": "ms"}],
-      "setup": ["cd ms && corepack enable && pnpm install --frozen-lockfile"],
+      "repos": [
+        {
+          "url": "https://github.com/vercel/ms",
+          "sha": "4ff48cec099f0514c3e9bbca18706c9c21122bfb",
+          "dir": "ms"
+        }
+      ],
+      "setup": [
+        "cd ms && corepack enable && pnpm install --frozen-lockfile"
+      ],
       "test": "cd ms && pnpm exec jest --env node --ci --coverage=false --json --outputFile={results}",
       "results": "jest-json",
-      "app_globs": ["ms/src/*.ts"],
-      "app_exclude": ["*.test.ts"],
-      "test_globs": ["ms/src/*.test.ts"]
+      "app_globs": [
+        "ms/src/*.ts"
+      ],
+      "app_exclude": [
+        "*.test.ts"
+      ],
+      "test_globs": [
+        "ms/src/*.test.ts"
+      ]
     },
     {
       "name": "todomvc-react",
@@ -116,19 +237,40 @@
       "framework": "playwright",
       "license": "MIT (app: tastejs/todomvc) + Apache-2.0 (tests: microsoft/playwright examples/todomvc)",
       "repos": [
-        {"url": "https://github.com/tastejs/todomvc", "sha": "ff43b02e59dfa604386bb382034b2cd07c2bcd8a", "dir": "todomvc", "sparse": ["examples/react"]},
-        {"url": "https://github.com/microsoft/playwright", "sha": "dcbcc870499b8c4f05da35d9a52cc9c930cc5b7a", "dir": "playwright", "sparse": ["examples/todomvc"]}
+        {
+          "url": "https://github.com/tastejs/todomvc",
+          "sha": "ff43b02e59dfa604386bb382034b2cd07c2bcd8a",
+          "dir": "todomvc",
+          "sparse": [
+            "examples/react"
+          ]
+        },
+        {
+          "url": "https://github.com/microsoft/playwright",
+          "sha": "dcbcc870499b8c4f05da35d9a52cc9c930cc5b7a",
+          "dir": "playwright",
+          "sparse": [
+            "examples/todomvc"
+          ]
+        }
       ],
       "setup": [
         "cd todomvc/examples/react && npm ci --no-audit --no-fund",
         "cp -r playwright/examples/todomvc ui-tests",
         "sed -i 's#https://demo.playwright.dev/todomvc#http://localhost:7002/#g' ui-tests/tests/fixtures.ts",
+        "grep -rl \"todo-title\" ui-tests/tests | xargs -r sed -i \"s#'todo-title'#'todo-item-label'#g\"",
         "cd ui-tests && npm install --no-audit --no-fund && npx playwright install --with-deps chromium"
       ],
       "test": "cd todomvc/examples/react && npm run build >/dev/null 2>&1 && (npx --yes http-server dist -p 7002 -s -c-1 >/dev/null 2>&1 &) && sleep 3 && cd ../../../ui-tests && PLAYWRIGHT_JSON_OUTPUT_NAME={results} npx playwright test --project=chromium --retries=0 --workers=2 --reporter=json",
       "results": "playwright-json",
-      "app_globs": ["todomvc/examples/react/src/**/*.jsx", "todomvc/examples/react/src/**/*.js"],
-      "test_globs": ["ui-tests/tests/**/*.spec.ts", "ui-tests/tests/fixtures.ts"]
+      "app_globs": [
+        "todomvc/examples/react/src/**/*.jsx",
+        "todomvc/examples/react/src/**/*.js"
+      ],
+      "test_globs": [
+        "ui-tests/tests/**/*.spec.ts",
+        "ui-tests/tests/fixtures.ts"
+      ]
     }
   ]
 }
