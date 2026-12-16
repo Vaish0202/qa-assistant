@@ -103,10 +103,12 @@ def test_pairing():
             run(5, "t5", "success", "e", wf=2),                             # other workflow
             run(6, "t6", "failure", "f", br="x", repo="fork/r"),
             run(7, "t7", "success", "g", br="x", repo="other/r"),           # other fork: no
+            run(10, "t10", "failure", "j", wf=3), run(11, "t11", "cancelled", "k", wf=3),
+            run(12, "t12", "success", "l", wf=3),                           # cancelled in between: pair
             run(8, "t8", "failure", "h", br="dependabot/npm/x"),
             run(9, "t9", "success", "i", br="dependabot/npm/x")]            # bots: no
     pairs = [(a["id"], b["id"]) for a, b in pair_runs(runs)]
-    assert pairs == [(1, 2)], pairs
+    assert sorted(pairs) == [(1, 2), (10, 12)], pairs
 
 def test_snippet_python():
     src = "import x\n\ndef test_slugify():\n    assert slugify('a b') == 'a-b'\n\ndef test_other():\n    pass\n"
@@ -138,8 +140,11 @@ def test_collect_repo_end_to_end():
         remaining, calls = 999, 0
         def get(self, path, raw=False, **params):
             self.calls += 1
-            if path.endswith("/actions/runs"):
+            if "/workflows/" in path:                       # one workflow+branch history
                 return {"workflow_runs": runs}, 200
+            if path.endswith("/actions/runs"):              # failed runs only
+                assert params.get("status") == "failure"
+                return {"workflow_runs": [r for r in runs if r["conclusion"] == "failure"][::-1]}, 200
             if "/compare/" in path:
                 a, b = path.split("/compare/")[1].split("...")
                 files = fixes[(a, b)]
@@ -157,10 +162,11 @@ def test_collect_repo_end_to_end():
     out, stats = io.StringIO(), {}
     collect_repo(FakeGH(), "o/r", per_repo=10, max_pages=1, out=out, stats=stats, seen=set(), min_remaining=10)
     recs = [json.loads(l) for l in out.getvalue().splitlines()]
-    assert [r["label"] for r in recs] == ["bug", "failed_testcase"]
+    assert sorted(r["label"] for r in recs) == ["bug", "failed_testcase"]
     assert recs[0]["code_snippet"].startswith("def test_slugify")
     assert recs[0]["failing_test"] == "tests/test_views.py::test_slugify"
     assert recs[0]["framework"] == "unit" and recs[0]["split"] == "test_real"
     assert "fix things" not in recs[0]["log"]          # fix info never inside model input
     sk = stats["o/r"]["skipped"]
     assert sk == {"flaky_same_commit": 1, "env_change": 1}, sk
+    assert stats["o/r"]["runs"] == 4 and stats["o/r"]["pairs"] == 4

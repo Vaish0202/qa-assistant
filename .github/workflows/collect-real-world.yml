@@ -8,13 +8,19 @@ on:
     inputs:
       repos:
         description: "Comma-separated owner/repo list"
-        default: "pallets/flask,pallets/click,pallets/werkzeug,encode/httpx,encode/starlette,pydantic/pydantic,python-attrs/attrs,marshmallow-code/marshmallow,fastapi/fastapi,Textualize/rich,aio-libs/aiohttp,scrapy/scrapy,axios/axios,date-fns/date-fns,expressjs/express,prettier/prettier,colinhacks/zod,immerjs/immer,calcom/cal.com,excalidraw/excalidraw,n8n-io/n8n,outline/outline,toeverything/AFFiNE,appsmithorg/appsmith"
+        default: "home-assistant/core,pandas-dev/pandas,scikit-learn/scikit-learn,sympy/sympy,python/mypy,pytest-dev/pytest,pydantic/pydantic,fastapi/fastapi,encode/httpx,aio-libs/aiohttp,scrapy/scrapy,Textualize/rich,vitejs/vite,vuejs/core,sveltejs/svelte,withastro/astro,TanStack/query,axios/axios,prettier/prettier,colinhacks/zod,calcom/cal.com,n8n-io/n8n,excalidraw/excalidraw,toeverything/AFFiNE"
       per_repo:
         description: "Max cases kept per repo"
         default: "12"
       max_pages:
-        description: "How many pages of 100 recent CI runs to scan per repo"
-        default: "5"
+        description: "How many pages of 100 recent FAILED runs to scan per repo"
+        default: "3"
+      days:
+        description: "Only failures from the last N days (GitHub deletes logs after ~90)"
+        default: "80"
+      max_calls:
+        description: "GitHub API calls allowed per repo (5000/hour in total)"
+        default: "200"
 
 permissions:
   contents: read
@@ -49,6 +55,8 @@ jobs:
             --repos "${{ inputs.repos }}" \
             --per-repo "${{ inputs.per_repo }}" \
             --max-pages "${{ inputs.max_pages }}" \
+            --days "${{ inputs.days }}" \
+            --max-calls-per-repo "${{ inputs.max_calls }}" \
             --out real_world.jsonl
 
       - name: Summary
@@ -64,11 +72,12 @@ jobs:
           print("| framework | bug | failed_testcase |\n|---|---|---|")
           for fw in ("unit", "api", "ui"):
               print(f"| {fw} | {c[(fw,'bug')]} | {c[(fw,'failed_testcase')]} |")
-          print("\n| repo | runs | pairs | bug | failed_testcase | top skip reasons |\n|---|---|---|---|---|---|")
+          print("\n| repo | failed runs | pairs | bug | failed_testcase | top skip reasons | run after a failure |\n|---|---|---|---|---|---|---|")
           for repo, s in st["repos"].items():
               k = s.get("kept", {})
               sk = ", ".join(f"{a}={b}" for a, b in sorted(s.get("skipped", {}).items(), key=lambda x: -x[1])[:4])
-              print(f"| {repo} | {s.get('runs','')} | {s.get('pairs','')} | {k.get('bug',0)} | {k.get('failed_testcase',0)} | {sk or s.get('error','')} |")
+              af = ", ".join(f"{a}={b}" for a, b in sorted(s.get("after_failure", {}).items(), key=lambda x: -x[1]))
+              print(f"| {repo} | {s.get('runs','')} | {s.get('pairs','')} | {k.get('bug',0)} | {k.get('failed_testcase',0)} | {sk or s.get('error','')} | {af} |")
           EOF
 
       - uses: actions/upload-artifact@v4
