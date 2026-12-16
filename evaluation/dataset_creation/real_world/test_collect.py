@@ -103,10 +103,12 @@ def test_pairing():
             run(5, "t5", "success", "e", wf=2),                             # other workflow
             run(6, "t6", "failure", "f", br="x", repo="fork/r"),
             run(7, "t7", "success", "g", br="x", repo="other/r"),           # other fork: no
+            run(10, "t10", "failure", "j", wf=3), run(11, "t11", "cancelled", "k", wf=3),
+            run(12, "t12", "success", "l", wf=3),                           # cancelled in between: pair
             run(8, "t8", "failure", "h", br="dependabot/npm/x"),
             run(9, "t9", "success", "i", br="dependabot/npm/x")]            # bots: no
     pairs = [(a["id"], b["id"]) for a, b in pair_runs(runs)]
-    assert pairs == [(1, 2)], pairs
+    assert sorted(pairs) == [(1, 2), (10, 12)], pairs
 
 def test_snippet_python():
     src = "import x\n\ndef test_slugify():\n    assert slugify('a b') == 'a-b'\n\ndef test_other():\n    pass\n"
