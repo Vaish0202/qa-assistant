@@ -1,5 +1,5 @@
 """Offline tests for collect.py (no network). Run: python -m pytest test_collect.py -q"""
-from collect import (classify_file, label_from_fix, extract_failure, pair_runs,
+from collect import (fix_is_related, classify_file, label_from_fix, extract_failure, pair_runs,
                      guess_framework, snippet_from, describe, path_of_test)
 
 PYTEST_LOG = """2024-05-01T10:00:00.1234567Z ##[group]Run pytest
@@ -133,7 +133,7 @@ def test_collect_repo_end_to_end():
             run(3, "t3", "failure", "c"), run(4, "t4", "success", "d"),   # test fix -> failed_testcase
             run(5, "t5", "failure", "e"), run(6, "t6", "success", "e"),   # same sha -> flaky
             run(7, "t7", "failure", "f"), run(8, "t8", "success", "g")]   # deps fix -> skip
-    fixes = {("a", "b"): ["src/slug.py"], ("c", "d"): ["tests/test_views.py"], ("f", "g"): ["pyproject.toml"]}
+    fixes = {("a", "b"): ["src/views.py"], ("c", "d"): ["tests/test_views.py"], ("f", "g"): ["pyproject.toml"]}
     src = "def test_slugify():\n    assert slugify('Hello World') == 'hello-world'\n"
 
     class FakeGH:
@@ -170,3 +170,72 @@ def test_collect_repo_end_to_end():
     sk = stats["o/r"]["skipped"]
     assert sk == {"flaky_same_commit": 1, "env_change": 1}, sk
     assert stats["o/r"]["runs"] == 4 and stats["o/r"]["pairs"] == 4
+
+
+VITEST_LOG = """2026-12-01T10:00:00.0000000Z ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+2026-12-01T10:00:00.0000000Z
+2026-12-01T10:00:00.0000000Z  FAIL  packages/vite/src/node/__tests__/commandLock.spec.ts:350 > command lock > still fails when late
+2026-12-01T10:00:00.0000000Z TestTimeoutError: Test timed out in 20000ms.
+2026-12-01T10:00:00.0000000Z  Test Files  1 failed | 86 passed (87)
+"""
+
+def test_vitest_extract():
+    runner, ex, failing = extract_failure(VITEST_LOG)
+    assert runner == "vitest", runner
+    assert failing == "packages/vite/src/node/__tests__/commandLock.spec.ts > command lock > still fails when late"
+    assert path_of_test(failing, ex) == "packages/vite/src/node/__tests__/commandLock.spec.ts"
+    assert describe(failing) == "still fails when late"
+    src = "describe('command lock', () => {\n  test('still fails when late', async () => {\n    expect(1).toBe(1)\n  })\n})\n"
+    assert snippet_from(src, failing, "x.spec.ts").startswith("  test('still fails when late'")
+
+def test_fix_relatedness():
+    t = "tests/components/paperless_ngx/test_sensor.py"
+    assert fix_is_related(["tests/components/paperless_ngx/snapshots/test_sensor.ambr"], t)
+    assert fix_is_related(["homeassistant/components/paperless_ngx/sensor.py"], t)
+    assert not fix_is_related(["homeassistant/auth/__init__.py", "homeassistant/auth/const.py"], t)  # the real wrong case
+    assert fix_is_related(["packages/vite/src/node/server/middlewares/indexHtml.ts"],
+                          "packages/vite/src/node/server/middlewares/__tests__/indexHtml.spec.ts")
+    assert fix_is_related(["src/flask/app.py"], "tests/test_app.py")
+    assert not fix_is_related(["src/flask/json.py"], "tests/test_app.py")
+    assert not fix_is_related(["src/a.py"], None)
+    # repo name alone is not evidence: everything in vite lives under packages/vite/
+    assert not fix_is_related(["packages/vite/src/node/build.ts"],
+                              "packages/vite/src/node/__tests__/commandLock.spec.ts", "vitejs/vite")
+    assert fix_is_related(["packages/vite/src/node/commandLock.ts"],
+                          "packages/vite/src/node/__tests__/commandLock.spec.ts", "vitejs/vite")
+
+
+def test_new_file_rules():
+    assert classify_file("test-data/unit/check-literal.test") == "test"
+    assert classify_file("mypyc/test-data/irbuild-bytes.test") == "test"
+    assert classify_file("tests/components/x/snapshots/test_sensor.ambr") == "test"
+    assert classify_file("tests/format/__snapshots__/format.test.js.snap") == "test"
+    assert classify_file("packages/pytest-homeassistant/plugins.py") == "test"
+    assert classify_file("vendor/llhttp") == "env"                    # dependency upgrade, not a bug fix
+    assert label_from_fix(["CHANGES/1.rst", "vendor/llhttp"])[1] == "env_change"
+
+
+def test_pytest_without_summary_and_collection_error():
+    log = ("=================================== FAILURES ===================================\n"
+           "________________________ test_stream[aliases] ________________________\n"
+           "tests/test_stream.py:12: AssertionError\n")
+    assert extract_failure(log)[2] == "tests/test_stream.py::test_stream[aliases]"
+    err = ("==================================== ERRORS ====================================\n"
+           "___________________ ERROR collecting tests/test_http_parser.py ___________________\n"
+           "E   NameError: name 'Request' is not defined\n")
+    assert extract_failure(err)[2] == "tests/test_http_parser.py::<collection>"
+
+
+def test_jest_fail_path_then_name():
+    log = ("FAIL tests/format/scss/string/format.test.js\n"
+           "string-concat.scss - {\"trailingComma\":\"none\"} > format\n"
+           "    Error: expect(received).toMatchSnapshot()\n")
+    runner, _, failing = extract_failure(log)
+    assert runner == "jest" and failing.startswith("tests/format/scss/string/format.test.js > string-concat")
+
+
+def test_framework_hints_are_strict():
+    assert guess_framework("pytest", "tests for pytest-playwright plugin", "", "testing/test_x.py") == "unit"
+    assert guess_framework("pytest", "assert 1 == 2", "", "tests/test_math.py") == "unit"
+    assert guess_framework("pytest", "assert response.status_code == 200", "", "tests/test_x.py") == "api"
+    assert guess_framework("jest", "await expect(page.locator('#a')).toBeVisible()", "", "e2e/a.spec.ts") == "ui"

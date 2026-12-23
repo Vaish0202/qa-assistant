@@ -39,13 +39,14 @@ TRAINING_PROJECTS = {
 # ------------------------------------------------------------------ file classification
 DOC_RE = re.compile(r"(^|/)(docs?|changes|changelog\.d|newsfragments|\.changeset)/|"
                     r"\.(md|rst|txt|adoc)$|(^|/)(CHANGELOG|CHANGES|HISTORY|AUTHORS|NEWS)[^/]*$", re.I)
-ENV_RE = re.compile(r"(^|/)\.github/|(^|/)requirements/|(^|/)(requirements[^/]*\.(txt|in)|setup\.(py|cfg)|pyproject\.toml|"
+ENV_RE = re.compile(r"(^|/)\.github/|(^|/)requirements/|(^|/)(vendor|third_party|3rdparty)/|(^|/)(requirements[^/]*\.(txt|in)|setup\.(py|cfg)|pyproject\.toml|"
                     r"tox\.ini|noxfile\.py|Pipfile(\.lock)?|poetry\.lock|uv\.lock|package(-lock)?\.json|"
                     r"yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml|Dockerfile|docker-compose[^/]*|Makefile|"
                     r"\.pre-commit-config\.yaml|tsconfig[^/]*\.json|(jest|vitest|playwright|cypress|babel|"
                     r"webpack|vite|rollup|eslint|\.eslintrc)[^/]*\.(c?js|mjs|ts|json)|\.nvmrc|"
                     r"\.python-version|codecov\.yml|\.gitignore|\.gitattributes)$", re.I)
-TEST_RE = re.compile(r"(^|/)(tests?|__tests__|testing|e2e|cypress|playwright|spec|specs)/|"
+TEST_RE = re.compile(r"(^|/)(tests?|__tests__|testing|e2e|cypress|playwright|spec|specs|test-data|testdata|"
+                     r"__snapshots__|snapshots|_test_common|pytest[-_][\w-]+)/|\.(snap|ambr)$|"
                      r"(^|/)test_[^/]+\.py$|_test\.py$|(^|/)conftest\.py$|"
                      r"\.(test|spec|e2e|cy)\.(c?js|mjs|jsx|ts|tsx)$", re.I)
 
@@ -75,6 +76,36 @@ def label_from_fix(paths):
     return None, "mixed_fix"
 
 
+# Path pieces too generic to prove that a fix belongs to a test.
+GENERIC = {"src", "lib", "libs", "test", "tests", "testing", "spec", "specs", "__tests__", "e2e",
+           "packages", "package", "node", "apps", "utils", "util",
+           "components", "component", "homeassistant", "snapshots", "fixtures", "conftest", "init",
+           "common", "helpers", "helper", "base", "shared", "server", "client", "api", "py", "js", "ts"}
+
+
+def path_tokens(path):
+    """'tests/components/paperless_ngx/test_sensor.py' -> {'paperless_ngx', 'sensor', ...}"""
+    toks = set()
+    for part in re.split(r"[/\\]", path or ""):
+        stem = re.sub(r"(\.(test|spec|e2e|cy))?\.\w+$", "", part)        # drop extensions
+        stem = re.sub(r"^test_|_test$", "", stem).lower()
+        for t in {stem, *re.split(r"[_\-.]", stem)} if stem else ():
+            if len(t) >= 3 and t not in GENERIC:
+                toks.add(t)
+    return toks
+
+
+def fix_is_related(fix_files, test_path, repo=""):
+    """The fix must share a component/folder/file name with the failing test; otherwise the
+    test probably passed for another reason (e.g. someone else fixed main).
+    Words from the repo's own name (e.g. 'vite') are in every path, so they don't count."""
+    if not test_path:
+        return False
+    repo_words = path_tokens(repo.replace("/", "_"))
+    tt = path_tokens(test_path) - repo_words
+    return any(tt & (path_tokens(f) - repo_words) for f in fix_files)
+
+
 # ------------------------------------------------------------------ log handling
 TS_RE = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z ?", re.M)
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -88,17 +119,18 @@ FAIL_MARKERS = [
     ("pytest", re.compile(r"^=+ FAILURES =+$", re.M)),
     ("pytest", re.compile(r"^FAILED \S+::\S+", re.M)),
     ("pytest", re.compile(r"^=+ ERRORS =+$", re.M)),
+    ("vitest", re.compile(r"^\s*FAIL\s+\S+\s+>\s+.+$", re.M)),
     ("jest", re.compile(r"^\s*● .+ › .+$", re.M)),
     ("jest", re.compile(r"^\s*FAIL\s+\S+\.(test|spec)\.\w+", re.M)),
-    ("vitest", re.compile(r"^\s*FAIL\s+\S+\s+>\s+.+$", re.M)),
     ("mocha", re.compile(r"^\s*\d+ failing\s*$", re.M)),
     ("playwright", re.compile(r"^\s*\d+\)\s+\[[\w-]+\]\s+›\s+.+$", re.M)),
     ("playwright", re.compile(r"^\s*✘\s+\d+\s+\[[\w-]+\]", re.M)),
     ("cypress", re.compile(r"^\s*\d+\) .+\n\s+.+:\n\s+(AssertionError|CypressError)", re.M)),
 ]
-UI_HINT = re.compile(r"playwright|cypress|selenium|webdriver|page\.goto|getByRole|locator\(|cy\.get", re.I)
-API_HINT = re.compile(r"status_code|response\.status|\bHTTP/\d|\b(GET|POST|PUT|DELETE|PATCH) /|"
-                      r"TestClient|supertest|httpx\.|requests\.|toHaveStatus|expected \d{3}", re.I)
+UI_HINT = re.compile(r"(?<![\w-])(playwright|cypress|selenium)(?![\w-])|webdriver|page\.goto\(|getByRole\(|"
+                     r"page\.locator\(|cy\.get\(|toBeVisible\(", re.I)
+API_HINT = re.compile(r"status_code|response\.status\b|resp\.status\b|\bHTTP/\d|"
+                      r"\b(GET|POST|PUT|DELETE|PATCH) /|TestClient|supertest|toHaveStatus")
 
 
 def clean_log(text):
@@ -138,6 +170,14 @@ def extract_failure(raw):
         excerpt = "\n".join(body + [""] + failed[:10])
         m = re.match(r"^(?:FAILED|ERROR) (\S+::\S+)", failed[0]) if failed else None
         failing = m.group(1) if m else None
+        if not failing:                       # no summary line: use the block header / collect error
+            ce = re.search(r"ERROR collecting (\S+\.py)", excerpt)
+            hd = re.search(r"^_{3,} (?:ERROR at setup of )?([\w\[\]\-.]+) _{3,}$", excerpt, re.M)
+            loc = re.search(r"^(\S*test\S*\.py):\d+: ", excerpt, re.M)
+            if ce:
+                failing = f"{ce.group(1)}::<collection>"
+            elif hd:
+                failing = f"{loc.group(1)}::{hd.group(1)}" if loc else f"::{hd.group(1)}"
     else:
         first = None
         for n, r in FAIL_MARKERS:
@@ -148,11 +188,23 @@ def extract_failure(raw):
         line_no = text[:first].count("\n")
         excerpt = "\n".join(lines[max(0, line_no - 2): line_no + 60])
         failing = None
-        m = re.search(r"●\s+(.+? › .+)$", excerpt, re.M) or \
-            re.search(r"\[[\w-]+\]\s+›\s+(\S+\.(?:spec|test)\.\w+:\d+:\d+\s+›\s+.+)$", excerpt, re.M) or \
-            re.search(r"^\s*\d+\)\s+(.+)$", excerpt, re.M)
-        if m:
-            failing = m.group(1).strip()
+        title = None
+        m = re.search(r"FAIL\s+(\S+?\.(?:test|spec)\.\w+)(?::\d+)?\s+>\s+(.+)$", excerpt, re.M)
+        if m and runner in ("vitest", "jest"):                     # "FAIL path:line > describe > test"
+            title = f"{m.group(1)} > {m.group(2).strip()}"
+        elif runner == "jest" and "●" not in excerpt:              # "FAIL path\n<test name> > ..."
+            fm = re.search(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.\w+)\s*\n(.+)$", excerpt, re.M)
+            if fm:
+                title = f"{fm.group(1)} > {fm.group(2).strip()}"
+        if title:
+            failing = title
+            m = None
+        else:
+            m = re.search(r"●\s+(.+? › .+)$", excerpt, re.M) or \
+                re.search(r"\[[\w-]+\]\s+›\s+(\S+\.(?:spec|test)\.\w+:\d+:\d+\s+›\s+.+)$", excerpt, re.M) or \
+                re.search(r"^\s*\d+\)\s+(.+)$", excerpt, re.M)
+            if m:
+                failing = m.group(1).strip()
     excerpt = re.sub(r"\n{3,}", "\n\n", excerpt).strip()
     return runner, excerpt[:MAX_LOG], failing
 
@@ -168,7 +220,9 @@ def guess_framework(runner, excerpt, snippet, test_path):
 
 def path_of_test(failing, excerpt):
     if failing and "::" in failing:
-        return failing.split("::")[0]
+        return failing.split("::")[0] or None
+    if failing and " > " in failing and re.search(r"\.(test|spec)\.\w+$", failing.split(" > ")[0]):
+        return failing.split(" > ")[0]
     m = re.search(r"(\S+\.(?:test|spec|e2e|cy)\.(?:c?js|mjs|jsx|ts|tsx))", f"{failing or ''}\n{excerpt}")
     return m.group(1).lstrip("./") if m else None
 
@@ -181,7 +235,7 @@ def snippet_from(source, failing, test_path):
     if failing and "::" in failing:
         name = re.split(r"[\[]", failing.split("::")[-1])[0]
     elif failing:
-        name = failing.split("›")[-1].strip()
+        name = re.split(r"›| > ", failing)[-1].strip()
     lines = source.splitlines()
     if name and test_path and test_path.endswith(".py"):
         for i, l in enumerate(lines):
@@ -200,7 +254,7 @@ def snippet_from(source, failing, test_path):
 def describe(failing):
     if not failing:
         return ""
-    name = failing.split("::")[-1].split("›")[-1]
+    name = re.split(r"›| > ", failing.split("::")[-1])[-1]
     name = re.sub(r"\[.*\]$", "", name).strip()
     name = re.sub(r"^test_?", "", name)
     return name.replace("_", " ").strip()
@@ -410,6 +464,8 @@ def collect_repo(gh, repo, per_repo, max_pages, out, stats, seen, min_remaining,
             skip("excerpt_too_short"); continue
 
         tpath = path_of_test(failing, excerpt)
+        if not fix_is_related(files, tpath, repo):
+            skip("fix_unrelated_to_test"); continue
         source = file_at(gh, repo, tpath, fail["head_sha"]) if tpath else ""
         snippet = snippet_from(source, failing, tpath)
         kept[label] += 1
