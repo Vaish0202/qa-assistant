@@ -1,5 +1,5 @@
 """Offline tests for collect.py (no network). Run: python -m pytest test_collect.py -q"""
-from collect import (fix_is_related, classify_file, label_from_fix, extract_failure, pair_runs,
+from collect import (refine_mixed, fix_is_related, classify_file, label_from_fix, extract_failure, pair_runs,
                      guess_framework, snippet_from, describe, path_of_test)
 
 PYTEST_LOG = """2024-05-01T10:00:00.1234567Z ##[group]Run pytest
@@ -239,3 +239,77 @@ def test_framework_hints_are_strict():
     assert guess_framework("pytest", "assert 1 == 2", "", "tests/test_math.py") == "unit"
     assert guess_framework("pytest", "assert response.status_code == 200", "", "tests/test_x.py") == "api"
     assert guess_framework("jest", "await expect(page.locator('#a')).toBeVisible()", "", "e2e/a.spec.ts") == "ui"
+
+
+def test_refine_mixed_app_fix_with_new_tests():
+    app = {"filename": "src/flask/app.py", "patch": "@@ -1 +1 @@\n-x\n+y"}
+    new_test = {"filename": "tests/test_app.py", "patch": "@@ -10,0 +11,4 @@\n+def test_regression():\n+    pass"}
+    edited_test = {"filename": "tests/test_app.py", "patch": "@@ -5 +5 @@\n-assert a == 1\n+assert a == 2"}
+    assert refine_mixed([app, new_test], "tests/test_app.py") == ("bug", "fix_app_plus_new_tests")
+    assert refine_mixed([app, edited_test], "tests/test_app.py") == (None, "mixed_fix")   # a test was edited
+    assert refine_mixed([app, {"filename": "tests/test_app.py"}], "tests/test_app.py")[0] is None  # no patch
+    assert refine_mixed([app, new_test], None)[0] is None                                   # unknown failing test
+    assert refine_mixed([new_test], "tests/test_app.py")[0] is None                          # no app change
+
+
+def test_collect_repo_mixed_fix_becomes_bug():
+    import io, json, base64
+    from collect import collect_repo
+
+    def run(i, t, concl, sha):
+        return dict(id=i, created_at=t, conclusion=concl, head_sha=sha, workflow_id=1, head_branch="main",
+                    event="push", status="completed", head_repository={"full_name": "o/r"},
+                    html_url=f"https://github.com/o/r/actions/runs/{i}")
+    runs = [run(1, "t1", "failure", "a"), run(2, "t2", "success", "b")]
+
+    class FakeGH:
+        remaining, calls = 999, 0
+        def get(self, path, raw=False, **params):
+            self.calls += 1
+            if "/workflows/" in path:
+                return {"workflow_runs": runs}, 200
+            if path.endswith("/actions/runs"):
+                return {"workflow_runs": [runs[0]]}, 200
+            if "/compare/" in path:
+                return {"status": "ahead", "ahead_by": 1, "html_url": "u",
+                        "files": [{"filename": "src/views.py", "patch": "@@ -1 +1 @@\n-a\n+b"},
+                                  {"filename": "tests/test_views.py", "patch": "@@ -9,0 +10,3 @@\n+def test_new():\n+    pass"}],
+                        "commits": [{"commit": {"message": "fix views"}}]}, 200
+            if path.endswith("/jobs"):
+                return {"jobs": [{"id": 9, "name": "t", "conclusion": "failure"}]}, 200
+            if path.endswith("/logs"):
+                return PYTEST_LOG.encode(), 200
+            if "/contents/" in path:
+                return {"encoding": "base64", "content": base64.b64encode(b"def test_slugify():\n    pass\n").decode()}, 200
+            raise AssertionError(path)
+
+    out, stats = io.StringIO(), {}
+    collect_repo(FakeGH(), "o/r", 10, 1, out, stats, set(), 10)
+    recs = [json.loads(l) for l in out.getvalue().splitlines()]
+    assert [(r["label"], r["label_reason"]) for r in recs] == [("bug", "fix_app_plus_new_tests")]
+
+
+def test_mixed_fix_needs_related_app_change():
+    """A new test file named like the failing test must not make an unrelated app change look related."""
+    import io
+    from collect import collect_repo
+    def run(i, t, c, sha):
+        return dict(id=i, created_at=t, conclusion=c, head_sha=sha, workflow_id=1, head_branch="main", event="push",
+                    status="completed", head_repository={"full_name": "o/r"}, html_url="u")
+    runs = [run(1, "t1", "failure", "a"), run(2, "t2", "success", "b")]
+    class FakeGH:
+        remaining, calls = 999, 0
+        def get(self, path, raw=False, **params):
+            self.calls += 1
+            if "/workflows/" in path: return {"workflow_runs": runs}, 200
+            if path.endswith("/actions/runs"): return {"workflow_runs": [runs[0]]}, 200
+            if "/compare/" in path:
+                return {"status": "ahead", "ahead_by": 1, "html_url": "u", "commits": [],
+                        "files": [{"filename": "src/auth/tokens.py", "patch": "@@ -1 +1 @@\n-a\n+b"},
+                                  {"filename": "tests/test_views.py", "patch": "@@ -9,0 +10,2 @@\n+def test_new():\n+    pass"}]}, 200
+            if path.endswith("/jobs"): return {"jobs": [{"id": 9, "name": "t", "conclusion": "failure"}]}, 200
+            if path.endswith("/logs"): return PYTEST_LOG.encode(), 200
+            return {"encoding": "base64", "content": ""}, 200
+    out, stats = io.StringIO(), {}
+    collect_repo(FakeGH(), "o/r", 10, 1, out, stats, set(), 10)
+    assert out.getvalue() == "" and stats["o/r"]["skipped"] == {"fix_unrelated_to_test": 1}, stats

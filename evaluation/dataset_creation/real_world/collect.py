@@ -106,6 +106,25 @@ def fix_is_related(fix_files, test_path, repo=""):
     return any(tt & (path_tokens(f) - repo_words) for f in fix_files)
 
 
+def refine_mixed(file_objs, failing_test_path):
+    """A fix that changes app code AND test files is still a clear BUG when the tests were only
+    ADDED to (new regression tests), and the failing test itself was not touched:
+      - the failing test's own file is not changed, or only has added lines (no line removed/edited)
+      - every changed test file has only added lines (a patch with a '-' line = a test was edited).
+    Anything else is ambiguous -> skip."""
+    tests = [f for f in file_objs if classify_file(f["filename"]) == "test"]
+    apps = [f for f in file_objs if classify_file(f["filename"]) == "app"]
+    if not apps or not tests or not failing_test_path:
+        return None, "mixed_fix"
+    for f in tests:
+        patch = f.get("patch")
+        if not patch:                                   # too large / binary: cannot prove it
+            return None, "mixed_fix"
+        if any(l.startswith("-") for l in patch.splitlines()):
+            return None, "mixed_fix"                    # an existing test was changed
+    return "bug", "fix_app_plus_new_tests"
+
+
 # ------------------------------------------------------------------ log handling
 TS_RE = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z ?", re.M)
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -451,9 +470,10 @@ def collect_repo(gh, repo, per_repo, max_pages, out, stats, seen, min_remaining,
         if not files or len(files) > MAX_FIX_FILES:
             skip("too_many_or_no_files"); continue
         label, why = label_from_fix(files)
-        if not label:
+        mixed = label is None and why == "mixed_fix"      # decided later, once we know the failing test
+        if not label and not mixed:
             skip(why); continue
-        if kept[label] >= cap:
+        if label and kept[label] >= cap:
             skip("label_cap"); continue
 
         job_name, raw, err = job_log(gh, repo, fail["id"])
@@ -464,7 +484,14 @@ def collect_repo(gh, repo, per_repo, max_pages, out, stats, seen, min_remaining,
             skip("excerpt_too_short"); continue
 
         tpath = path_of_test(failing, excerpt)
-        if not fix_is_related(files, tpath, repo):
+        if mixed:
+            label, why = refine_mixed(cmp.get("files", []), tpath)
+            if not label:
+                skip(why); continue
+            if kept[label] >= cap:
+                skip("label_cap"); continue
+        related_files = [f for f in files if classify_file(f) == "app"] if mixed else files
+        if not fix_is_related(related_files, tpath, repo):      # mixed: the APP change must relate
             skip("fix_unrelated_to_test"); continue
         source = file_at(gh, repo, tpath, fail["head_sha"]) if tpath else ""
         snippet = snippet_from(source, failing, tpath)
